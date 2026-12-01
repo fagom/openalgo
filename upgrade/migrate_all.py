@@ -97,6 +97,11 @@ MIGRATIONS = [
     ("migrate_broker_keys.py", "Broker Keys, Session Sign-out and Broker Login State"),
     ("migrate_iv_history.py", "IV History (IV Rank/Percentile daily snapshots)"),
     ("migrate_eod_reports.py", "Daily Reports (Balance/Charges/Trade Analysis)"),
+    ("migrate_alert_channels.py", "Alert Channels (/alerts, Slack and Discord webhooks)"),
+    ("migrate_password_reset_grants.py", "Password Reset Grants (single-use, expiring resets)"),
+    ("migrate_sandbox_charges.py", "Sandbox Brokerage and Statutory Charges"),
+    ("migrate_device_auth.py", "Device Sign-in (mobile and TV apps; off until Admin turns it on)"),
+    ("migrate_chart_sync.py", "Chart Sync (web chart setup for devices)"),
 ]
 
 # Legacy migrations historically used non-zero exits for best-effort warnings,
@@ -104,7 +109,23 @@ MIGRATIONS = [
 # required schema migrations are listed explicitly: their failure must reach
 # this runner's summary and process exit code instead of being reported as a
 # successful warning.
-REQUIRED_MIGRATIONS = frozenset({"migrate_strategy_module.py", "migrate_strategy_universe_tab.py"})
+REQUIRED_MIGRATIONS = frozenset(
+    {
+        "migrate_strategy_module.py",
+        "migrate_strategy_universe_tab.py",
+        # Without its table the /alerts page and the settings it saves fail.
+        "migrate_alert_channels.py",
+        # Without its table every password reset is refused.
+        "migrate_password_reset_grants.py",
+        # Without its funds columns every sandbox order is refused.
+        "migrate_sandbox_charges.py",
+        # Without its tables every device sign-in fails.
+        "migrate_device_auth.py",
+        # Not migrate_chart_sync.py: the app creates its tables at startup, and
+        # a feature traders without a device never use must not stop an
+        # upgrade or a Docker start when its script fails.
+    }
+)
 
 
 def run_migration(script_name, description):

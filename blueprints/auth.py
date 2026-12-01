@@ -24,10 +24,14 @@ from database.settings_db import get_smtp_settings, set_smtp_settings
 from database.user_db import (  # Import the function
     User,
     authenticate_user,
+    clear_password_reset_grants,
     db_session,
     find_user_by_email,
     find_user_by_exact_username,
     find_user_by_username,
+    issue_password_reset_grant,
+    password_reset_grant_is_open,
+    reset_password_with_grant,
 )
 from extensions import socketio
 from limiter import limiter  # Import the limiter instance
@@ -107,6 +111,19 @@ def _pending_totp_is_fresh() -> bool:
 def _clear_pending_totp() -> None:
     session.pop("pending_totp_user", None)
     session.pop("pending_totp_started_at", None)
+
+
+def _stamp_password_check() -> None:
+    """Device approvals need a password check within 10 minutes; a login is one.
+
+    Best effort: without the stamp the approval page asks for the password.
+    """
+    try:
+        from utils.device_auth.freshness import stamp_password_verified
+
+        stamp_password_verified()
+    except Exception:
+        logger.exception("Could not record the password check for device approvals")
 
 
 @auth_bp.teardown_app_request
@@ -476,6 +493,7 @@ def login():
 
             session["user"] = username  # Set the username in the session
             mark_signed_in()
+            _stamp_password_check()
 
             # Try to resume existing broker session (skip OAuth if token still valid)
             resumed = _try_resume_broker_session(username)
@@ -574,6 +592,7 @@ def login_totp():
     session["user"] = pending_username
     session["totp_verified_at"] = _utcnow_iso()
     mark_signed_in()
+    _stamp_password_check()
     _clear_pending_totp()
 
     ip = get_real_ip()
@@ -695,6 +714,35 @@ def broker_login():
         return redirect("/broker")
 
 
+def _sign_out_devices(username):
+    """Sign every device of ``username`` out, because its password changed.
+
+    Called once the new password is stored, by each view that stores one
+    (docs/prd/device-auth.md, "Revocation"). Best effort: a failure is logged
+    and never undoes the change. It runs whether or not device sign-in is
+    turned on, because a device kept while it is off works again when it is
+    turned back on. A logout, the daily logout and a new API key never call
+    this: devices stay signed in through those.
+    """
+    try:
+        from sqlalchemy import inspect
+
+        from database import device_auth_db
+        from services.device_auth_service import sign_out_all
+
+        # An install that never created the device tables has no device.
+        if not inspect(device_auth_db.engine).has_table(device_auth_db.DeviceGrant.__tablename__):
+            return
+        signed_out = sign_out_all(username, reason="password_changed")
+        if signed_out:
+            logger.info(f"Password changed for {username}: signed {signed_out} device(s) out")
+    except Exception:
+        logger.exception(
+            "The password was changed, but the devices signed in to OpenAlgo could not be "
+            "signed out. Sign them out on Connected devices."
+        )
+
+
 @auth_bp.route("/reset-password", methods=["GET", "POST"])
 @limiter.limit(RESET_RATE_LIMIT)  # Password reset rate limit
 def reset_password():
@@ -762,6 +810,11 @@ def reset_password():
             try:
                 # Generate a secure token for the email reset
                 token = secrets.token_urlsafe(32)
+                # The server keeps its own record of the reset, so the link
+                # works once and lapses when the email says it does. Without
+                # the record no email is sent: its link could not be used.
+                if not issue_password_reset_grant(user.id, _hash_reset_token(token), "email"):
+                    raise RuntimeError("the password reset could not be recorded")
                 session["reset_token"] = _hash_reset_token(token)
                 session["reset_email"] = email
 
@@ -798,6 +851,16 @@ def reset_password():
         if user and user.verify_totp(totp_code):
             # Generate a secure token for the password reset
             token = secrets.token_urlsafe(32)
+            # Recorded on the server as well as in the cookie: the cookie is
+            # the browser's to keep and copy, so on its own it could not make
+            # the token single-use or let it lapse.
+            if not issue_password_reset_grant(user.id, _hash_reset_token(token), "totp"):
+                return jsonify(
+                    {
+                        "status": "error",
+                        "message": "The password reset could not be started. Please try again.",
+                    }
+                ), 500
             session["reset_token"] = _hash_reset_token(token)
             session["reset_email"] = email
 
@@ -833,11 +896,15 @@ def reset_password():
         if not is_valid:
             return jsonify({"status": "error", "message": error_message}), 400
 
+        # The cookie says this browser was approved. The server's own record
+        # says whether that approval is still open: it is used up here, in
+        # the same transaction that writes the password, so a copy of this
+        # cookie and token kept from before cannot set the password again,
+        # and of two requests arriving together one wins.
         user = find_user_by_email(email)
+        if user is not None and not reset_password_with_grant(user.id, submitted, password):
+            return jsonify({"status": "error", "message": "Invalid or expired reset token."}), 400
         if user:
-            user.set_password(password)
-            db_session.commit()
-
             # Security: a password reset means we cannot trust any other
             # active session for this account. Kick every device — the
             # operator (or attacker) chose the reset path because they
@@ -846,6 +913,10 @@ def reset_password():
             from database.auth_db import clear_user_sessions, revoke_all_sessions
             clear_user_sessions(user.username)
             revoke_all_sessions(user.username)
+            # The phone and TV apps too: the email and authenticator paths
+            # both store the password here (reset_password_email only opens
+            # the form).
+            _sign_out_devices(user.username)
             socketio.emit("force_logout", {
                 "message": "Your password was reset. Please log in again with the new password.",
             })
@@ -888,6 +959,13 @@ def reset_password_email(token):
         if not reset_email:
             flash("Reset session expired. Please start again.", "error")
             return redirect("/reset-password?error=session_expired")
+
+        # The link is good only while the server's record of the reset is
+        # open: not used already, and not past the hour the email promises.
+        user = find_user_by_email(reset_email)
+        if user is None or not password_reset_grant_is_open(user.id, stored_token):
+            flash("Invalid or expired reset link.", "error")
+            return redirect("/reset-password?error=expired_link")
 
         # Set up session for password reset (email verification counts as verified)
         session["email_reset_token"] = _hash_reset_token(token)
@@ -939,8 +1017,11 @@ def change_password():
             if not is_valid:
                 return jsonify({"status": "error", "message": error_message}), 400
 
+            user_id = user.id
             user.set_password(new_password)
             db_session.commit()
+            # A reset approved before this change would set another password.
+            clear_password_reset_grants(user_id)
 
             # Security: a password change is a strong signal of suspected
             # compromise (or routine rotation). Either way, every active
@@ -951,6 +1032,7 @@ def change_password():
             from database.auth_db import clear_user_sessions, revoke_all_sessions
             clear_user_sessions(username)
             revoke_all_sessions(username)
+            _sign_out_devices(username)
             socketio.emit("force_logout", {
                 "message": "Your password was changed. Please log in again with the new password.",
             })
@@ -1137,9 +1219,18 @@ def get_session_status():
     """Return current session status for React SPA."""
     if "user" not in session:
         # Return 200 with authenticated: false instead of 401
-        # This prevents unnecessary console errors in the browser
+        # This prevents unnecessary console errors in the browser.
+        # session_needs_https: the session cookie is HTTPS-only on this install,
+        # so a page opened over plain http keeps no sign-in (the device approval
+        # page says to use the domain instead of looping on the login page).
         return jsonify(
-            {"status": "success", "message": "Not authenticated", "authenticated": False, "logged_in": False}
+            {
+                "status": "success",
+                "message": "Not authenticated",
+                "authenticated": False,
+                "logged_in": False,
+                "session_needs_https": bool(current_app.config.get("SESSION_COOKIE_SECURE")),
+            }
         ), 200
 
     # Refresh this device's liveness heartbeat on every poll (throttled).
@@ -1630,8 +1721,11 @@ def change_password_api():
         return jsonify({"status": "error", "message": error_message}), 400
 
     try:
+        user_id = user.id
         user.set_password(new_password)
         db_session.commit()
+        # A reset approved before this change would set another password.
+        clear_password_reset_grants(user_id)
         logger.info(f"Password changed successfully for user: {username}")
 
         # Security: a password change should invalidate every active session
@@ -1641,6 +1735,7 @@ def change_password_api():
         from database.auth_db import clear_user_sessions, revoke_all_sessions
         clear_user_sessions(username)
         revoke_all_sessions(username)
+        _sign_out_devices(username)
         socketio.emit("force_logout", {
             "message": "Your password was changed. Please log in again with the new password.",
         })

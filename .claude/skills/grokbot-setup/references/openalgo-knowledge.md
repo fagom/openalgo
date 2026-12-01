@@ -64,8 +64,8 @@ installed package disagree, test against the package (section 18).
 
 - Free, open source (AGPL-3.0), self-hosted trading platform: Python Flask
   backend, React 19 frontend. Single user, one broker session per instance.
-- 36 broker plugin folders under `broker/` plus `dhan_sandbox` (37 codes in
-  `VALID_BROKERS`); docs.openalgo.in counts 34 securities brokers, the Dhan
+- 38 broker plugin folders under `broker/` plus `dhan_sandbox` (39 codes in
+  `VALID_BROKERS`, Nov 2026); docs.openalgo.in counted (Oct 2026) 34 securities brokers, the Dhan
   sandbox plugin and Delta Exchange (crypto). Credentials per broker:
   [brokers.md](brokers.md).
 - Several products in one instance, all sharing one broker session and one
@@ -119,7 +119,7 @@ openalgo-charts and Plotly. Diagram: `docs/architecture-diagram.png`.
 | Action Center | `/action-center` | Semi-Auto mode queue: review, approve, modify, reject; bulk approve; audit trail in IST |
 | Historify | `/historify` | DuckDB market-data warehouse; SDK `history(..., source='db')` reads it; CSV and Parquet export |
 | Monitors | `/logs/latency`, `/logs/traffic`, `/logs/live`, `/pnl-tracker`, `/health` | Latency, traffic and live logs, P&L tracker, health (thresholds in `.env`) |
-| Settings and tools | `/apikey`, `/broker`, `/logs/security`, `/telegram`, `/whatsapp`, `/playground`, `/platforms`, `/master-contract`, `/search` | API key, broker connect, security log and IP ban (README calls it `/security`), alerts, API playground, platform guides, master contract status, symbol search |
+| Settings and tools | `/apikey`, `/broker`, `/logs/security`, `/alerts`, `/telegram`, `/whatsapp`, `/slack`, `/discord`, `/playground`, `/platforms`, `/master-contract`, `/search` | API key, broker connect, security log and IP ban (README calls it `/security`), alerts, API playground, platform guides, master contract status, symbol search |
 
 A new page needs three registrations (CLAUDE.md): route in `App.tsx`,
 `blueprints/react_app.py` view, `frontend/src/config/navigation.ts` entry.
@@ -162,7 +162,7 @@ All under `/api/v1`. JSON body with `apikey` (or `X-API-KEY` header). Responses
 | Chart prefs | GET/POST `chart` | |
 | Utility | `ping` | returns `pong` and broker; 403 without broker session |
 | Strategy module | `strategy/list, status, start, stop, close_all, close_leg, runs, orders, events` | `start` needs `mode` sandbox or live (never defaulted; live 409 unless enabled in UI); `stop_pending` does not mean flat |
-| Messaging | `telegram/*` (config, start, stop, webhook, users, broadcast, notify, stats, preferences), `whatsapp/notify` | |
+| Messaging | `telegram/*` (config, start, stop, webhook, users, broadcast, notify, stats, preferences), `whatsapp/notify`, `slack/notify`, `discord/notify` | Slack and Discord post to the webhook saved on `/slack` or `/discord`, only while the channel is on at `/alerts`; not in the SDK yet |
 
 ## 7. Python SDK quick reference
 
@@ -298,7 +298,7 @@ API). Downloaded after each broker login.
 
 ## 11. `openalgo.ta` indicators
 
-`from openalgo import ta`; 127 public names; Rust core, no JIT warm-up. Inputs:
+`from openalgo import ta`; 128 public names; Rust core, no JIT warm-up. Inputs:
 NumPy array, pandas Series or list; output matches the input type; multi-output
 returns a tuple. Full signatures: `/workspace/reference/openalgo-indicators.md`
 and `docs/prompt/indicators/`.
@@ -330,8 +330,8 @@ Gotchas:
   `(pivot, r1, s1, r2, s2, r3, s3)`.
 - `frama(high, low, period)` takes high and low, not close.
 - `supertrend` direction: -1 = uptrend, 1 = downtrend. `psar` returns SAR only.
-- `rvi` is the Relative Vigor Index (OHLC in). Relative Volatility Index is not
-  on `ta`.
+- `rvi` is the Relative Vigor Index (OHLC in). The Relative Volatility Index
+  is `rvi_volatility(data, stdev_period=10, rsi_period=14)`, close in.
 - The 13 signal helpers (crossover, crossunder, cross, highest, lowest, change,
   roc, stdev, rising, falling, exrem, flip, valuewhen) always return NumPy
   arrays: index with `[-1]` or wrap in `pd.Series(x, index=df.index)`.
@@ -418,8 +418,8 @@ Use the `openscript` skill to write, validate and install scripts.
   orderBook, tradeBook, positionBook, holdings, funds, margin, symbol,
   optionSymbol, expiry, intervals, optionChain, syntheticFuture, holidays,
   timings, calendar`; Streaming `subscribeLtp, subscribeQuote, subscribeDepth,
-  unsubscribe`; Utility `log, telegramAlert, whatsappAlert, variable,
-  mathExpression, httpRequest, delay, waitUntil, group`.
+  unsubscribe`; Utility `log, telegramAlert, whatsappAlert, slackAlert,
+  discordAlert, variable, mathExpression, httpRequest, delay, waitUntil, group`.
 - Variables `{{name.field}}`, webhook values `{{webhook.*}}`; condition nodes
   branch by `sourceHandle`; AND/OR gates need `targetHandle: "input-N"`.
 - Pitfalls: indicator `params` is a JSON string; history nodes capped at 200
@@ -444,6 +444,12 @@ Use the `openscript` skill to write, validate and install scripts.
   `/orders`, `/pnl`, `/status`, `/help`; SDK `client.telegram(username=...,
   message=...)`.
 - **WhatsApp**: pair the device at `/whatsapp`; SDK `client.whatsapp(...)`.
+- **Slack and Discord**: save an incoming webhook at `/slack` or `/discord`
+  and switch the channel on at `/alerts`, which routes order alerts to every
+  channel. Send your own text with `POST /api/v1/slack/notify` or
+  `/api/v1/discord/notify`, the Flow `slackAlert` and `discordAlert` nodes,
+  or the MCP tools `send_slack_alert` and `send_discord_alert`. No SDK
+  method yet. Guide: `docs/alerts.md`.
 - Other clients: Excel, Google Sheets, N8N, MetaTrader, Node, Go, Java, .NET,
   Rust SDKs; OpenAlgo CLI (Go).
 
@@ -498,6 +504,6 @@ Use the `openscript` skill to write, validate and install scripts.
 | Crypto perpetual suffix | some comments `BTCUSD.P` | served form `BTCUSDFUT` | Use `...FUT` |
 | `/tools` count | docs site may lag | README, CLAUDE.md 20 | 20 (registry) |
 | Flow node count | docs.openalgo.in 61 | openalgo.in 53 | Use the type list in section 14 |
-| Broker count | README 35 + Delta | docs 34 + Dhan sandbox + Delta; `VALID_BROKERS` 37 codes | Use [brokers.md](brokers.md) |
+| Broker count | README 35 + Delta | docs 34 + Dhan sandbox + Delta (Oct 2026); `VALID_BROKERS` 39 codes (Nov 2026) | Use [brokers.md](brokers.md) |
 | Login type labels | `BrokerSelect.tsx` marks Groww, AliceBlue, Zebu, Shoonya as `totp` | backend flow differs | Follow [brokers.md](brokers.md) |
 | Placeholder secrets | `.sample.env`: auto-rotated on first run | install scripts rotate too | Set explicitly before `/setup` anyway |

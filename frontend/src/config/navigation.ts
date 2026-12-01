@@ -1,6 +1,7 @@
 import {
   BarChart3,
   Bell,
+  BellRing,
   BookOpen,
   Bot,
   Boxes,
@@ -18,8 +19,7 @@ import {
   LayoutDashboard,
   LineChart,
   type LucideIcon,
-  MessageCircle,
-  MessageSquare,
+  MonitorSmartphone,
   Search,
   Settings,
   Table2,
@@ -81,6 +81,8 @@ export const profileMenuItems: NavItem[] = [
   // main navbar on that understanding and a test pins the adjacency, so a new
   // entry goes after it rather than between the two.
   { href: '/action-center', label: 'Action Center', icon: Bell },
+  // Phones and TVs signed in with a code; opens before a broker login.
+  { href: '/devices', label: 'Connected devices', icon: MonitorSmartphone },
   // Agent Config is NOT here. It lives under /admin with the other
   // configuration surfaces. The chat header carries its own settings control,
   // so a configured /agent still has a route back to its settings without this
@@ -93,8 +95,9 @@ export const profileMenuItems: NavItem[] = [
   { href: '/tools', label: 'Tools', icon: Wrench },
   { href: '/logs', label: 'Logs', icon: FileBarChart },
   { href: '/master-contract', label: 'Master Contract', icon: FileStack },
-  { href: '/telegram', label: 'Telegram Bot', icon: MessageSquare },
-  { href: '/whatsapp', label: 'WhatsApp Bot', icon: MessageCircle },
+  // One entry for every alert channel. /alerts links to the Telegram,
+  // WhatsApp, Slack and Discord pages, so none needs an entry of its own.
+  { href: '/alerts', label: 'Alerts', icon: BellRing },
   { href: '/holdings', label: 'Holdings', icon: ClipboardList },
   { href: '/flow', label: 'Flow Editor', icon: Workflow },
   { href: '/python', label: 'Python Strategies', icon: Code2 },

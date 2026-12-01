@@ -721,6 +721,29 @@ GUIDES = {
         "MPIN to finish.",
         "redirect_hint": "",
     },
+    "nuvama": {
+        "name": "Nuvama",
+        "sign_in": "redirect",
+        "fields": (
+            {
+                "hint": "The API key Nuvama issued for your API Connect app.",
+                "key": "api_key",
+                "label": "API Key",
+                "required": True,
+                "secret": False,
+            },
+            {
+                "hint": "The API secret Nuvama issued with the key.",
+                "key": "api_secret",
+                "label": "API Secret",
+                "required": True,
+                "secret": True,
+            },
+        ),
+        "banner": "Login with Nuvama takes you to Nuvama's login page. Enter your login id, "
+        "password and OTP there, and Nuvama sends you back to OpenAlgo.",
+        "redirect_hint": "Register this exact address as the redirect URL of your Nuvama API key.",
+    },
     "paytm": {
         "name": "Paytm Money",
         "sign_in": "redirect",
@@ -749,24 +772,26 @@ GUIDES = {
         "sign_in": "redirect",
         "fields": (
             {
-                "hint": "The client ID of your Pocketful app, not your trading account ID.",
+                "hint": "The App ID of your app on the Pocketful API portal, not your "
+                "trading client ID.",
                 "key": "api_key",
-                "label": "App Client ID",
+                "label": "App ID",
                 "required": True,
                 "secret": False,
             },
             {
-                "hint": "The client secret of that app.",
+                "hint": "The App Secret of that app.",
                 "key": "api_secret",
-                "label": "Client Secret",
+                "label": "App Secret",
                 "required": True,
                 "secret": True,
             },
         ),
         "banner": "Login with Pocketful takes you to Pocketful's login page. Log in and "
         "approve, and Pocketful sends you back to OpenAlgo.",
-        "redirect_hint": "OpenAlgo sends this address with each login. If your broker "
-        "app asks for a redirect URL, register this exact address.",
+        "redirect_hint": "When you create the app on the Pocketful API portal, choose "
+        "Enter Custom URL and register this exact address. Pocketful's default redirect "
+        "URL does not send the login back to OpenAlgo.",
     },
     "rmoney": {
         "name": "RMoney",
@@ -829,7 +854,7 @@ GUIDES = {
     },
     "sahi": {
         "name": "Sahi",
-        "sign_in": "saved_keys",
+        "sign_in": "form",
         "fields": (
             {
                 "hint": "The key id of an API key from Sahi web, Profile, API Dashboard "
@@ -849,9 +874,10 @@ GUIDES = {
                 "secret": True,
             },
         ),
-        "banner": "Login with Sahi signs you in with one click using the API key and secret "
-        "you saved. Approve the key in Sahi's API Dashboard once each trading day "
-        "first, and register the internet address this computer's traffic leaves "
+        "banner": "Login with Sahi opens a short form in OpenAlgo with one optional field. "
+        "For a TOTP key, enter the code your authenticator app shows; for a Regular key, "
+        "leave it blank and approve the key in Sahi's API Dashboard once each trading day "
+        "first. Register the internet address this computer's traffic leaves "
         "from as a static IP on your Sahi account: Sahi refuses orders from any "
         "other address.",
         "redirect_hint": "",
