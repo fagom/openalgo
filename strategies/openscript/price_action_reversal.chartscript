@@ -1,0 +1,241 @@
+//@version=1
+// Price Action Reversal - ChartScript port of price_action_reversal.oscript.
+//
+// Marks textbook reversal candles (doji, engulfing, hammer / shooting star, pin bar)
+// on confirmed bars only. A bullish pattern needs a recent downtrend (close below its
+// SMA), a bearish one a recent uptrend.
+//
+// A pattern is only a candidate until a later bar CLOSES beyond the pattern bar's own
+// extreme (its high for bullish, its low for bearish). A candidate not confirmed within
+// "expireBars" is dropped with no marker. After a signal, "cooldownBars" must pass
+// before another one in the same direction can start.
+//
+// Volume is a tag, not a filter: a pattern bar trading above volMult x its average
+// volume gets "(vol confirmed)" in its label and a triangle instead of an arrow.
+//
+// Entry / stop / target are DRAWN, NOT TRADED: entry = confirming bar's close, stop =
+// pattern extreme +/- ATR buffer, target = risk x reward multiple. Stop and target are
+// dashed lines extending to the right. Only the latest "maxSignals" signals are kept.
+//
+// Visual only. Declared as an indicator; no orders are placed.
+
+indicator("Price Action Reversal", "PA Reversal", overlay = true, max_lines_count = 200, max_labels_count = 500)
+
+// --- Inputs --------------------------------------------------------------
+G_DET = "Detection"
+dojiThreshold = input.float(0.1, "Doji body/range ratio", minval = 0.01, maxval = 0.5, step = 0.01, group = G_DET)
+trendLen = input.int(10, "Trend context lookback", minval = 2, maxval = 100, group = G_DET)
+volLen = input.int(20, "Volume average length", minval = 2, maxval = 200, group = G_DET)
+volMult = input.float(1.5, "Volume multiplier for tag", minval = 1.0, maxval = 5.0, step = 0.1, group = G_DET)
+cooldownBars = input.int(5, "Bars to wait after a signal (same direction)", minval = 0, maxval = 50, group = G_DET)
+expireBars = input.int(3, "Bars to wait for confirmation", minval = 1, maxval = 20, group = G_DET)
+
+G_LVL = "Levels"
+showLevels = input.bool(true, "Show entry/stop/target levels", group = G_LVL)
+atrLen = input.int(14, "ATR length for stop buffer", minval = 1, maxval = 200, group = G_LVL)
+stopBufferATR = input.float(0.25, "Stop buffer beyond extreme (x ATR)", minval = 0, maxval = 5, step = 0.05, group = G_LVL)
+rewardRisk = input.float(2.0, "Target distance (x risk)", minval = 0.5, maxval = 10, step = 0.25, group = G_LVL)
+maxSignals = input.int(15, "Recent signals kept on chart", minval = 1, maxval = 100, group = G_LVL)
+entryColor = input.color(color.yellow, "Entry color", group = G_LVL, inline = "lv")
+stopColor = input.color(color.red, "Stop color", group = G_LVL, inline = "lv")
+targetColor = input.color(color.lime, "Target color", group = G_LVL, inline = "lv")
+
+G_DOJI = "Doji"
+showDoji = input.bool(true, "Show doji reversals", group = G_DOJI, inline = "doji")
+dojiBullColor = input.color(color.lime, "", group = G_DOJI, inline = "doji")
+dojiBearColor = input.color(color.red, "", group = G_DOJI, inline = "doji")
+
+G_ENG = "Engulfing"
+showEngulfing = input.bool(true, "Show engulfing reversals", group = G_ENG, inline = "eng")
+engulfBullColor = input.color(color.green, "", group = G_ENG, inline = "eng")
+engulfBearColor = input.color(color.maroon, "", group = G_ENG, inline = "eng")
+
+G_HS = "Hammer / Shooting star"
+showHammerStar = input.bool(true, "Show hammer / shooting star", group = G_HS, inline = "hs")
+hammerColor = input.color(color.lime, "", group = G_HS, inline = "hs")
+shootingStarColor = input.color(color.red, "", group = G_HS, inline = "hs")
+
+G_PIN = "Pin bar"
+showPinBar = input.bool(true, "Show pin bar reversals", group = G_PIN, inline = "pin")
+pinBullColor = input.color(color.green, "", group = G_PIN, inline = "pin")
+pinBearColor = input.color(color.maroon, "", group = G_PIN, inline = "pin")
+
+// --- Series-mode calculations (always at top level, every bar) -----------
+avgVolume = ta.sma(volume, volLen)
+avgClose = ta.sma(close, trendLen)
+atrVal = ta.atr(atrLen)
+
+prevOpen = open[1]
+prevClose = close[1]
+
+bodySize = math.abs(close - open)
+candleRange = high - low
+upperWick = high - math.max(open, close)
+lowerWick = math.min(open, close) - low
+prevBodySize = math.abs(prevClose - prevOpen)
+
+bullish = close > open
+bearish = close < open
+downtrend = close < avgClose
+uptrend = close > avgClose
+highVolume = volume > avgVolume * volMult
+
+// --- Pattern flags -------------------------------------------------------
+isDoji = candleRange > 0 and bodySize <= candleRange * dojiThreshold
+
+isBullEngulf = bullish and prevClose < prevOpen and close >= prevOpen and open <= prevClose and bodySize > prevBodySize
+isBearEngulf = bearish and prevClose > prevOpen and close <= prevOpen and open >= prevClose and bodySize > prevBodySize
+
+isHammer = candleRange > 0 and bodySize <= candleRange * 0.3 and lowerWick >= bodySize * 2 and upperWick <= bodySize
+isShootingStar = candleRange > 0 and bodySize <= candleRange * 0.3 and upperWick >= bodySize * 2 and lowerWick <= bodySize
+
+isBullPinBar = candleRange > 0 and bodySize <= candleRange * 0.35 and lowerWick >= candleRange * 0.5
+isBearPinBar = candleRange > 0 and bodySize <= candleRange * 0.35 and upperWick >= candleRange * 0.5
+
+// Reversal context, confirmed bars only
+dojiBull = barstate.isconfirmed and isDoji and downtrend and showDoji
+dojiBear = barstate.isconfirmed and isDoji and uptrend and showDoji
+engulfBull = barstate.isconfirmed and isBullEngulf and downtrend and showEngulfing
+engulfBear = barstate.isconfirmed and isBearEngulf and uptrend and showEngulfing
+hammerBull = barstate.isconfirmed and isHammer and downtrend and showHammerStar
+starBear = barstate.isconfirmed and isShootingStar and uptrend and showHammerStar
+pinBull = barstate.isconfirmed and isBullPinBar and downtrend and not isHammer and showPinBar
+pinBear = barstate.isconfirmed and isBearPinBar and uptrend and not isShootingStar and showPinBar
+
+anyBull = dojiBull or engulfBull or hammerBull or pinBull
+anyBear = dojiBear or engulfBear or starBear or pinBear
+
+// First match wins. Kind: 1 doji, 2 engulfing, 3 hammer/star, 4 pin bar.
+bullKind = dojiBull ? 1 : engulfBull ? 2 : hammerBull ? 3 : pinBull ? 4 : 0
+bearKind = dojiBear ? 1 : engulfBear ? 2 : starBear ? 3 : pinBear ? 4 : 0
+bullText = bullKind == 1 ? "Doji reversal" : bullKind == 2 ? "Bullish engulfing" : bullKind == 3 ? "Hammer" : bullKind == 4 ? "Bullish pin bar" : "Reversal"
+bearText = bearKind == 1 ? "Doji reversal" : bearKind == 2 ? "Bearish engulfing" : bearKind == 3 ? "Shooting star" : bearKind == 4 ? "Bearish pin bar" : "Reversal"
+
+// --- State ---------------------------------------------------------------
+var bool pendingBull = false
+var float pendingBullHigh = na
+var float pendingBullLow = na
+var bool pendingBullVol = false
+var string pendingBullText = ""
+var int pendingBullKind = 0
+var int pendingBullAge = 0
+var int barsSinceBull = 1000
+
+var bool pendingBear = false
+var float pendingBearHigh = na
+var float pendingBearLow = na
+var bool pendingBearVol = false
+var string pendingBearText = ""
+var int pendingBearKind = 0
+var int pendingBearAge = 0
+var int barsSinceBear = 1000
+
+// Per-bar confirmation outputs (reset every bar, read by the plotshape calls below)
+var bool bullConfirmed = false
+var bool bearConfirmed = false
+var bool bullConfirmedVol = false
+var bool bearConfirmedVol = false
+var color bullConfirmedColor = color.lime
+var color bearConfirmedColor = color.red
+
+var array<label> entryLabels = array.new<label>()
+var array<label> stopLabels = array.new<label>()
+var array<label> targetLabels = array.new<label>()
+var array<label> signalLabels = array.new<label>()
+var array<line> stopLines = array.new<line>()
+var array<line> targetLines = array.new<line>()
+
+bullConfirmed := false
+bearConfirmed := false
+bullConfirmedVol := false
+bearConfirmedVol := false
+
+barsSinceBull := barsSinceBull + 1
+barsSinceBear := barsSinceBear + 1
+
+// --- Bullish: confirm or expire the pending candidate --------------------
+if barstate.isconfirmed and pendingBull
+    if close > pendingBullHigh
+        bullConfirmed := true
+        bullConfirmedVol := pendingBullVol
+        bullConfirmedColor := pendingBullKind == 1 ? dojiBullColor : pendingBullKind == 2 ? engulfBullColor : pendingBullKind == 3 ? hammerColor : pinBullColor
+        txt = pendingBullVol ? pendingBullText + " (vol confirmed)" : pendingBullText
+        array.push(signalLabels, label.new(bar_index, low, txt, style = label.style_label_up, color = bullConfirmedColor, textcolor = color.white, size = size.small, yloc = yloc.belowbar))
+        if showLevels
+            entryPrice = close
+            stopPrice = pendingBullLow - atrVal * stopBufferATR
+            targetPrice = entryPrice + (entryPrice - stopPrice) * rewardRisk
+            array.push(entryLabels, label.new(bar_index, entryPrice, "Entry", style = label.style_none, textcolor = entryColor))
+            array.push(stopLabels, label.new(bar_index, stopPrice, "Stop", style = label.style_none, textcolor = stopColor))
+            array.push(targetLabels, label.new(bar_index, targetPrice, "Target", style = label.style_none, textcolor = targetColor))
+            array.push(stopLines, line.new(bar_index, stopPrice, bar_index + 1, stopPrice, color = stopColor, style = line.style_dashed, width = 1, extend = extend.right))
+            array.push(targetLines, line.new(bar_index, targetPrice, bar_index + 1, targetPrice, color = targetColor, style = line.style_dashed, width = 1, extend = extend.right))
+        pendingBull := false
+        barsSinceBull := 0
+    else
+        pendingBullAge := pendingBullAge + 1
+        if pendingBullAge > expireBars
+            pendingBull := false
+
+// --- Bearish: confirm or expire the pending candidate --------------------
+if barstate.isconfirmed and pendingBear
+    if close < pendingBearLow
+        bearConfirmed := true
+        bearConfirmedVol := pendingBearVol
+        bearConfirmedColor := pendingBearKind == 1 ? dojiBearColor : pendingBearKind == 2 ? engulfBearColor : pendingBearKind == 3 ? shootingStarColor : pinBearColor
+        txt = pendingBearVol ? pendingBearText + " (vol confirmed)" : pendingBearText
+        array.push(signalLabels, label.new(bar_index, high, txt, style = label.style_label_down, color = bearConfirmedColor, textcolor = color.white, size = size.small, yloc = yloc.abovebar))
+        if showLevels
+            entryPrice = close
+            stopPrice = pendingBearHigh + atrVal * stopBufferATR
+            targetPrice = entryPrice - (stopPrice - entryPrice) * rewardRisk
+            array.push(entryLabels, label.new(bar_index, entryPrice, "Entry", style = label.style_none, textcolor = entryColor))
+            array.push(stopLabels, label.new(bar_index, stopPrice, "Stop", style = label.style_none, textcolor = stopColor))
+            array.push(targetLabels, label.new(bar_index, targetPrice, "Target", style = label.style_none, textcolor = targetColor))
+            array.push(stopLines, line.new(bar_index, stopPrice, bar_index + 1, stopPrice, color = stopColor, style = line.style_dashed, width = 1, extend = extend.right))
+            array.push(targetLines, line.new(bar_index, targetPrice, bar_index + 1, targetPrice, color = targetColor, style = line.style_dashed, width = 1, extend = extend.right))
+        pendingBear := false
+        barsSinceBear := 0
+    else
+        pendingBearAge := pendingBearAge + 1
+        if pendingBearAge > expireBars
+            pendingBear := false
+
+// --- Start a new pending candidate (after cooldown) ----------------------
+if not pendingBull and anyBull and barsSinceBull >= cooldownBars
+    pendingBull := true
+    pendingBullHigh := high
+    pendingBullLow := low
+    pendingBullVol := highVolume
+    pendingBullText := bullText
+    pendingBullKind := bullKind
+    pendingBullAge := 0
+
+if not pendingBear and anyBear and barsSinceBear >= cooldownBars
+    pendingBear := true
+    pendingBearHigh := high
+    pendingBearLow := low
+    pendingBearVol := highVolume
+    pendingBearText := bearText
+    pendingBearKind := bearKind
+    pendingBearAge := 0
+
+// --- Keep only the most recent signals on the chart ----------------------
+if array.size(signalLabels) > maxSignals
+    label.delete(array.shift(signalLabels))
+if array.size(entryLabels) > maxSignals
+    label.delete(array.shift(entryLabels))
+    label.delete(array.shift(stopLabels))
+    label.delete(array.shift(targetLabels))
+    line.delete(array.shift(stopLines))
+    line.delete(array.shift(targetLines))
+
+// --- Markers: triangle = volume confirmed, arrow = normal ----------------
+plotshape(bullConfirmed and bullConfirmedVol, "Bull signal (vol)", shape.triangleup, location.belowbar, bullConfirmedColor, size = size.small)
+plotshape(bullConfirmed and not bullConfirmedVol, "Bull signal", shape.arrowup, location.belowbar, bullConfirmedColor, size = size.small)
+plotshape(bearConfirmed and bearConfirmedVol, "Bear signal (vol)", shape.triangledown, location.abovebar, bearConfirmedColor, size = size.small)
+plotshape(bearConfirmed and not bearConfirmedVol, "Bear signal", shape.arrowdown, location.abovebar, bearConfirmedColor, size = size.small)
+
+// --- Alerts --------------------------------------------------------------
+alertcondition(bullConfirmed, "Bullish reversal confirmed", "{{ticker}} bullish reversal confirmed on {{interval}}")
+alertcondition(bearConfirmed, "Bearish reversal confirmed", "{{ticker}} bearish reversal confirmed on {{interval}}")

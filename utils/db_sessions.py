@@ -66,6 +66,8 @@ SCOPED_SESSION_MODULES = [
     ("database.whatsapp_db", "db_session"),
     ("database.agent_db", "db_session"),
     ("database.chart_sync_db", "db_session"),
+    ("database.eod_reports_db", "db_session"),
+    ("database.iv_history_db", "db_session"),
 ]
 
 
