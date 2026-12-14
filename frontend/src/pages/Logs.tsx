@@ -96,6 +96,7 @@ export default function LogsPage() {
 
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
+    // react-doctor-disable-next-line react-doctor/prefer-use-effect-event -- fetchLogs changes exactly when a filter changes, and that change is what restarts this debounce
   }, [fetchLogs, isLoading])
 
   const handleRefresh = async () => {
@@ -133,17 +134,17 @@ export default function LogsPage() {
   const getApiTypeBadgeColor = (apiType: string) => {
     switch (apiType) {
       case 'placeorder':
-        return 'bg-blue-500 hover:bg-blue-600'
+        return 'bg-primary hover:bg-primary/90'
       case 'placesmartorder':
-        return 'bg-purple-500 hover:bg-purple-600'
+        return 'bg-chart-4 hover:bg-chart-4/90'
       case 'modifyorder':
-        return 'bg-yellow-500 hover:bg-yellow-600'
+        return 'bg-warning hover:bg-warning/90'
       case 'cancelorder':
-        return 'bg-red-500 hover:bg-red-600'
+        return 'bg-loss hover:bg-loss/90'
       case 'closeposition':
-        return 'bg-green-500 hover:bg-green-600'
+        return 'bg-profit hover:bg-profit/90'
       default:
-        return 'bg-gray-500 hover:bg-gray-600'
+        return 'bg-muted-foreground hover:bg-muted-foreground'
     }
   }
 
@@ -160,7 +161,7 @@ export default function LogsPage() {
     } else {
       pages.push(1)
       if (currentPage > 3) {
-        pages.push('...')
+        pages.push('gap-start')
       }
       for (
         let i = Math.max(2, currentPage - 1);
@@ -172,7 +173,7 @@ export default function LogsPage() {
         }
       }
       if (currentPage < totalPages - 2) {
-        pages.push('...')
+        pages.push('gap-end')
       }
       if (!pages.includes(totalPages)) {
         pages.push(totalPages)
@@ -190,15 +191,16 @@ export default function LogsPage() {
         >
           <ChevronLeft className="h-4 w-4" />
         </Button>
-        {pages.map((page, index) => (
+        {pages.map((page) => (
           <Button
-            key={index}
+            // A page number, or one of the two gaps, each named for its side.
+            key={page}
             variant={page === currentPage ? 'default' : 'outline'}
             size="sm"
             onClick={() => typeof page === 'number' && fetchLogs(page)}
             disabled={typeof page !== 'number'}
           >
-            {page}
+            {typeof page === 'number' ? page : '...'}
           </Button>
         ))}
         <Button
@@ -315,7 +317,7 @@ export default function LogsPage() {
                   <div className="flex flex-wrap gap-2 mb-4">
                     <Badge className={getApiTypeBadgeColor(log.api_type)}>{log.api_type}</Badge>
                     <Badge variant="outline" className="gap-1">
-                      <Zap className="h-3 w-3" />
+                      <Zap className="size-4" />
                       {log.strategy}
                     </Badge>
                     {requestData.action ? (
@@ -323,14 +325,14 @@ export default function LogsPage() {
                         variant={String(requestData.action) === 'BUY' ? 'default' : 'destructive'}
                         className={`gap-1 ${
                           String(requestData.action) === 'BUY'
-                            ? 'bg-green-500 hover:bg-green-600'
-                            : 'bg-red-500 hover:bg-red-600'
+                            ? 'bg-buy hover:bg-buy/90'
+                            : 'bg-destructive hover:bg-destructive/90'
                         }`}
                       >
                         {String(requestData.action) === 'BUY' ? (
-                          <ArrowUp className="h-3 w-3" />
+                          <ArrowUp className="size-4" />
                         ) : (
-                          <ArrowDown className="h-3 w-3" />
+                          <ArrowDown className="size-4" />
                         )}
                         {String(requestData.action)}
                       </Badge>

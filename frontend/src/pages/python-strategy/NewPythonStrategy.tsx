@@ -1,5 +1,5 @@
 import { ArrowLeft, Clock, FileCode, Info, Upload } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { pythonStrategyApi } from '@/api/python-strategy'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -77,7 +77,7 @@ export default function NewPythonStrategy() {
   // When exchange changes, prefill the schedule with that exchange's session
   // window from the market calendar DB. Never hardcode a window here: a stale
   // constant would silently cut a strategy short (an NFO script stopped at
-  // 15:30 misses the last ten minutes of the F&O session, which runs to 15:40).
+  // 15:30 misses the last fifteen minutes of the F&O session, which runs to 15:45).
   const applyExchange = (value: string) => {
     setExchange(value)
     const session = getWindow(value)
@@ -101,10 +101,14 @@ export default function NewPythonStrategy() {
   // option, already read CRYPTO while the form was still on NSE with no Run
   // 24/7 switch; a test caught that moment in CI.
   const exchangeChosen = useRef(false)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: applied once, when the list arrives
+  // Applied when the list arrives: the form's current exchange is read at
+  // that moment, not followed.
+  const applyDefaultExchange = useEffectEvent((next: string) => {
+    if (next !== exchange) applyExchange(next)
+  })
   useLayoutEffect(() => {
     if (isLoading || exchangeChosen.current) return
-    if (defaultExchange !== exchange) applyExchange(defaultExchange)
+    applyDefaultExchange(defaultExchange)
   }, [isLoading, defaultExchange])
 
   const handleExchangeChange = (value: string) => {
@@ -255,9 +259,9 @@ export default function NewPythonStrategy() {
                 placeholder="My Trading Strategy"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className={errors.name ? 'border-red-500' : ''}
+                className={errors.name ? 'border-loss/60' : ''}
               />
-              {errors.name && <p className="text-sm text-red-500">{errors.name}</p>}
+              {errors.name && <p className="text-sm text-loss">{errors.name}</p>}
               <p className="text-xs text-muted-foreground">A descriptive name for your strategy</p>
             </div>
 
@@ -266,7 +270,7 @@ export default function NewPythonStrategy() {
               <Label htmlFor="file">Python Script</Label>
               <div
                 className={`border-2 border-dashed rounded-lg p-6 text-center cursor-pointer hover:border-primary transition-colors ${
-                  errors.file ? 'border-red-500' : ''
+                  errors.file ? 'border-destructive/60' : ''
                 }`}
                 onClick={() => fileInputRef.current?.click()}
               >
@@ -280,7 +284,7 @@ export default function NewPythonStrategy() {
                 />
                 {file ? (
                   <div className="flex items-center justify-center gap-2">
-                    <FileCode className="h-8 w-8 text-green-500" />
+                    <FileCode className="h-8 w-8 text-success" />
                     <div className="text-left">
                       <p className="font-medium">{file.name}</p>
                       <p className="text-sm text-muted-foreground">
@@ -298,7 +302,7 @@ export default function NewPythonStrategy() {
                   </div>
                 )}
               </div>
-              {errors.file && <p className="text-sm text-red-500">{errors.file}</p>}
+              {errors.file && <p className="text-sm text-destructive">{errors.file}</p>}
             </div>
 
             {/* Exchange Section */}

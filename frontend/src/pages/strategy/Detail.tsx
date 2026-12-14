@@ -59,6 +59,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { rowKeyMap } from '@/lib/rowKeys'
 import { cn } from '@/lib/utils'
 import {
   defaultQtyMode,
@@ -117,8 +118,8 @@ function brokerNumber(value: number | null, fractionDigits = 2): string {
 }
 
 function severityClass(severity: string): string {
-  if (severity === 'critical') return 'text-red-600'
-  if (severity === 'warn') return 'text-amber-600'
+  if (severity === 'critical') return 'text-loss'
+  if (severity === 'warn') return 'text-warning'
   return 'text-muted-foreground'
 }
 
@@ -186,9 +187,9 @@ function Stat({
         className={cn(
           'mt-1 font-mono',
           bold ? 'text-xl font-bold' : 'text-lg font-semibold',
-          tone === 'good' && 'text-green-600',
-          tone === 'bad' && 'text-red-600',
-          tone === 'warn' && 'text-amber-600'
+          tone === 'good' && 'text-success',
+          tone === 'bad' && 'text-destructive',
+          tone === 'warn' && 'text-warning'
         )}
       >
         {value}
@@ -296,7 +297,7 @@ function TrailCell({ leg, live }: { leg: Leg; live: LegState | undefined }) {
     <div className="flex flex-col items-end gap-0.5 leading-tight">
       {armed ? (
         <>
-          <span className="text-amber-600">
+          <span className="text-warning">
             trailing{effectiveSl != null && ` @ ${effectiveSl.toFixed(2)}`}
           </span>
           <span className="text-[10px] text-muted-foreground">peak +{peakPts.toFixed(2)} pts</span>
@@ -529,7 +530,7 @@ function LiveTab({
                       <TableCell className="text-right font-mono">
                         {formatPrice(legLive?.effective_sl)}
                         {Boolean(legLive?.trail_active) && (
-                          <span className="ml-1 text-[10px] text-amber-600">(trail)</span>
+                          <span className="ml-1 text-[10px] text-warning">(trail)</span>
                         )}
                       </TableCell>
                       <TableCell className="text-right font-mono">
@@ -906,6 +907,14 @@ export function PositionsTab({
       .map((row) => ({ ...row, source: 'local/unreconciled' as const }))
     return [...brokerPositions, ...omittedResiduals]
   }, [broker.rows, derived])
+  const positionKeys = useMemo(
+    () =>
+      rowKeyMap(
+        positions,
+        (p) => `${p.symbol}-${p.exchange}-${p.product}-${p.source}-${p.position_ref ?? ''}`
+      ),
+    [positions]
+  )
 
   const checkpoint = strategy.status === 'running' && live.runId === runId ? live.checkpoint : null
   // Lifetime realized is the sum of every finalised run. The current run's
@@ -995,10 +1004,8 @@ export function PositionsTab({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {positions.map((position, index) => (
-                    <TableRow
-                      key={`${position.symbol}-${position.exchange}-${position.product}-${position.source}-${position.position_ref ?? index}`}
-                    >
+                  {positions.map((position) => (
+                    <TableRow key={positionKeys.get(position)}>
                       <TableCell className="font-mono font-medium">{position.symbol}</TableCell>
                       <TableCell className="font-mono text-xs">{position.exchange}</TableCell>
                       <TableCell>
@@ -1261,13 +1268,17 @@ export function OrdersTab({
         : { confirmed: [], localOnly: currentOrders },
     [broker.rows, currentOrders]
   )
+  const orderKeys = useMemo(
+    () => rowKeyMap(reconciled.confirmed, (row) => String(row.orderid)),
+    [reconciled.confirmed]
+  )
   const auditRows =
     !broker.active || broker.unavailable ? orders : [...reconciled.localOnly, ...historicalOrders]
 
   return (
     <div className="space-y-4">
       {runId === null ? (
-        <output className="block rounded-md border border-amber-500/50 p-3 text-sm">
+        <output className="block rounded-md border border-warning/50 p-3 text-sm">
           Broker orderbook was not requested because no strategy run is available. Showing recorded
           strategy audit data, which is not broker confirmation.
         </output>
@@ -1280,7 +1291,7 @@ export function OrdersTab({
           </CardContent>
         </Card>
       ) : broker.unavailable ? (
-        <output className="block rounded-md border border-amber-500/50 p-3 text-sm">
+        <output className="block rounded-md border border-warning/50 p-3 text-sm">
           Broker unavailable — showing recorded strategy audit, which may lag.
         </output>
       ) : (
@@ -1321,8 +1332,8 @@ export function OrdersTab({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {reconciled.confirmed.map((row, index) => (
-                      <TableRow key={`${row.orderid}-${index}`}>
+                    {reconciled.confirmed.map((row) => (
+                      <TableRow key={orderKeys.get(row)}>
                         <TableCell className="whitespace-nowrap text-xs">
                           {row.timestamp ?? 'Unavailable'}
                         </TableCell>
@@ -1420,6 +1431,10 @@ export function TradesTab({
         : { confirmed: [], localOnly: currentTrades },
     [broker.rows, currentTrades]
   )
+  const tradeKeys = useMemo(
+    () => rowKeyMap(reconciled.confirmed, (row) => `${row.orderid}-${row.timestamp ?? ''}`),
+    [reconciled.confirmed]
+  )
   const auditRows =
     !broker.active || broker.unavailable
       ? [...currentTrades, ...historicalTrades]
@@ -1428,7 +1443,7 @@ export function TradesTab({
   return (
     <div className="space-y-4">
       {runId === null ? (
-        <output className="block rounded-md border border-amber-500/50 p-3 text-sm">
+        <output className="block rounded-md border border-warning/50 p-3 text-sm">
           Broker tradebook was not requested because no strategy run is available. Showing recorded
           strategy audit data, which is not broker confirmation.
         </output>
@@ -1441,7 +1456,7 @@ export function TradesTab({
           </CardContent>
         </Card>
       ) : broker.unavailable ? (
-        <output className="block rounded-md border border-amber-500/50 p-3 text-sm">
+        <output className="block rounded-md border border-warning/50 p-3 text-sm">
           Broker unavailable — showing recorded strategy audit, which may lag.
         </output>
       ) : (
@@ -1481,8 +1496,8 @@ export function TradesTab({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {reconciled.confirmed.map((row, index) => (
-                      <TableRow key={`${row.orderid}-${row.timestamp ?? ''}-${index}`}>
+                    {reconciled.confirmed.map((row) => (
+                      <TableRow key={tradeKeys.get(row)}>
                         <TableCell className="whitespace-nowrap text-xs">
                           {row.timestamp ?? 'Unavailable'}
                         </TableCell>
@@ -1774,33 +1789,25 @@ function WebhookTab({
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <Label className="text-xs uppercase text-green-700 dark:text-green-400">
-                    Long entry
-                  </Label>
+                  <Label className="text-xs uppercase text-success">Long entry</Label>
                   <pre className="rounded-md bg-muted p-3 text-xs">
                     {`{"action":"long_entry","leg_id":${sampleLegId}}`}
                   </pre>
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-xs uppercase text-amber-700 dark:text-amber-400">
-                    Long exit
-                  </Label>
+                  <Label className="text-xs uppercase text-warning">Long exit</Label>
                   <pre className="rounded-md bg-muted p-3 text-xs">
                     {`{"action":"long_exit","leg_id":${sampleLegId}}`}
                   </pre>
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-xs uppercase text-red-700 dark:text-red-400">
-                    Short entry
-                  </Label>
+                  <Label className="text-xs uppercase text-destructive">Short entry</Label>
                   <pre className="rounded-md bg-muted p-3 text-xs">
                     {`{"action":"short_entry","leg_id":${sampleLegId}}`}
                   </pre>
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-xs uppercase text-amber-700 dark:text-amber-400">
-                    Short exit
-                  </Label>
+                  <Label className="text-xs uppercase text-warning">Short exit</Label>
                   <pre className="rounded-md bg-muted p-3 text-xs">
                     {`{"action":"short_exit","leg_id":${sampleLegId}}`}
                   </pre>
@@ -1879,6 +1886,10 @@ function HistoryTab({ runs, orders }: { runs: Run[]; orders: Order[] }) {
     if (modeFilter === 'all') return allTrips
     return allTrips.filter((trip) => runModeById.get(trip.run_id) === modeFilter)
   }, [allTrips, modeFilter, runModeById])
+  const tripKeys = useMemo(
+    () => rowKeyMap(trips, (trip) => `${trip.run_id}-${trip.leg_id}`),
+    [trips]
+  )
 
   // A multi-leg basket closes as ONE trade attempt: its win or loss is the sum
   // across its legs. Counting each leg separately would score a strangle that
@@ -2223,8 +2234,8 @@ function HistoryTab({ runs, orders }: { runs: Run[]; orders: Order[] }) {
                     className={cn(
                       'rounded-md border p-3',
                       mode === 'live'
-                        ? 'border-red-500/40 bg-red-500/5'
-                        : 'border-blue-500/40 bg-blue-500/5'
+                        ? 'border-destructive/40 bg-destructive/5'
+                        : 'border-primary/40 bg-primary/5'
                     )}
                   >
                     <div className="mb-2 flex items-center justify-between">
@@ -2375,10 +2386,10 @@ function HistoryTab({ runs, orders }: { runs: Run[]; orders: Order[] }) {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {trips.map((trip, index) => {
+                  {trips.map((trip) => {
                     const mode = runModeById.get(trip.run_id)
                     return (
-                      <TableRow key={`${trip.run_id}-${trip.leg_id}-${index}`}>
+                      <TableRow key={tripKeys.get(trip)}>
                         <TableCell className="font-mono text-xs">#{trip.run_id}</TableCell>
                         <TableCell>
                           <Badge
@@ -2709,7 +2720,7 @@ export default function StrategyDetail() {
               </Badge>
             )}
             {strategy.strategy_kind === 'signal' && (
-              <Badge variant="default" className="bg-blue-600 hover:bg-blue-600">
+              <Badge variant="default" className="bg-primary hover:bg-primary/90">
                 Signal mode
               </Badge>
             )}
@@ -2938,7 +2949,7 @@ export default function StrategyDetail() {
               ))}
             </div>
             {startMode === 'live' && !strategy.live_enabled && (
-              <p className="rounded-md bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-400">
+              <p className="rounded-md bg-warning/10 p-2 text-xs text-warning">
                 Strategy isn't live-enabled. Use "Enable LIVE" on the detail page to unlock live
                 mode.
               </p>

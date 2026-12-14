@@ -48,7 +48,13 @@ from flask import Flask, session
 from flask_wtf.csrf import CSRFProtect  # Import CSRF protection
 
 from blueprints.admin import admin_bp  # Import the admin blueprint
+from blueprints.agent import CSRF_EXEMPT_VIEWS as AGENT_CSRF_EXEMPT_VIEWS
 from blueprints.agent import agent_bp  # Import the agent blueprint
+from blueprints.agent_backtests import agent_backtests_bp  # The agent's backtest files
+from blueprints.agent_commands import agent_commands_bp  # Bots run commands
+from blueprints.agent_media import agent_media_bp  # Connector media in the Agent chat
+from blueprints.agent_transfer import agent_transfer_bp
+from blueprints.agent_views import agent_views_bp  # Data and values of Agent chat views
 from blueprints.alert_channels import alert_channels_bp  # Alert channels (/alerts page)
 from blueprints.alerts import alerts_bp  # Import the chart alert log blueprint
 from blueprints.analyzer import analyzer_bp  # Import the analyzer blueprint
@@ -67,12 +73,16 @@ from blueprints.core import core_bp
 from blueprints.custom_indicators import custom_indicators_bp  # User chart indicators
 from blueprints.custom_straddle import custom_straddle_bp  # Import custom straddle blueprint
 from blueprints.dashboard import dashboard_bp
+from blueprints.eod_reports import eod_reports_bp  # Daily Reports (balance/charges/trade analysis)
 from blueprints.flow import flow_bp  # Import the flow blueprint
 from blueprints.gamma_density import gamma_density_bp  # Import the Gamma Density blueprint
 from blueprints.gc_json import gc_json_bp
 from blueprints.gex import gex_bp  # Import the GEX blueprint
 from blueprints.health import health_bp  # Import the health monitoring blueprint
 from blueprints.historify import historify_bp  # Import the historify blueprint
+from blueprints.instrument_overview import (
+    instrument_overview_bp,  # Import the Instrument Overview blueprint
+)
 from blueprints.ivchart import ivchart_bp  # Import the IV chart blueprint
 from blueprints.ivsmile import ivsmile_bp  # Import the IV Smile blueprint
 from blueprints.latency import latency_bp  # Import the latency blueprint
@@ -114,6 +124,7 @@ from blueprints.system_permissions import (
 from blueprints.telegram import telegram_bp  # Import the telegram blueprint
 from blueprints.traffic import traffic_bp  # Import the traffic blueprint
 from blueprints.tv_json import tv_json_bp
+from blueprints.updates import updates_bp  # A newer OpenAlgo release, for the header
 from blueprints.vol_surface import vol_surface_bp  # Import the vol surface blueprint
 from blueprints.watchlist import (  # The charting watchlist, and its read for devices
     watchlist_bp,
@@ -134,8 +145,10 @@ from database.auth_db import init_db as ensure_auth_tables_exists
 from database.broker_keys_db import ensure_broker_keys_tables_exists
 from database.chart_sync_db import init_db as ensure_chart_sync_tables_exists
 from database.chartink_db import init_db as ensure_chartink_tables_exists
+from database.eod_reports_db import init_db as ensure_eod_reports_tables_exists
 from database.flow_db import init_db as ensure_flow_tables_exists
 from database.historify_db import init_database as ensure_historify_tables_exists
+from database.iv_history_db import init_db as ensure_iv_history_tables_exists
 from database.latency_db import init_latency_db as ensure_latency_tables_exists
 from database.leverage_db import init_db as ensure_leverage_tables_exists
 from database.sandbox_db import init_db as ensure_sandbox_tables_exists
@@ -305,6 +318,9 @@ def create_app():
     from utils.device_auth.startup import init_device_auth
     init_device_auth(app, csrf, api_v1_bp)
 
+    from services.agent.routine_keys import install as install_routine_keys
+    install_routine_keys(api_v1_bp, app)
+
     # Initialize security middleware before traffic logging
     init_security_middleware(app)
 
@@ -339,6 +355,7 @@ def create_app():
     app.register_blueprint(openscript_bp)  # Register trader authored OpenScript sources
     app.register_blueprint(openscript_runner_bp)  # Register the OpenScript strategy runner
     app.register_blueprint(pnltracker_bp)  # Register PnL tracker blueprint
+    app.register_blueprint(eod_reports_bp)  # Register Daily Reports blueprint
     app.register_blueprint(python_strategy_bp)  # Register Python strategy blueprint
     app.register_blueprint(telegram_bp)  # Register Telegram blueprint
     app.register_blueprint(whatsapp_bp)  # Register WhatsApp blueprint
@@ -348,12 +365,14 @@ def create_app():
     app.register_blueprint(logging_bp)  # Register Logging blueprint
     app.register_blueprint(admin_bp)  # Register Admin blueprint
     app.register_blueprint(historify_bp)  # Register Historify blueprint
+    app.register_blueprint(instrument_overview_bp)  # Register Instrument Overview blueprint
     app.register_blueprint(ivchart_bp)  # Register IV chart blueprint
     app.register_blueprint(scalping_bp)  # Register Scalping terminal blueprint
     app.register_blueprint(watchlist_bp)  # Register charting watchlist blueprint
     app.register_blueprint(watchlist_device_bp)  # Devices read the watchlists (read:charts)
     app.register_blueprint(alerts_bp)  # Register chart alert log blueprint
     app.register_blueprint(alert_channels_bp)  # Register alert channels (/alerts page)
+    app.register_blueprint(updates_bp)  # A newer OpenAlgo release, for the header
     app.register_blueprint(oitracker_bp)  # Register OI tracker blueprint
     app.register_blueprint(gamma_density_bp)  # Register Gamma Density blueprint
     app.register_blueprint(straddle_bp)  # Register straddle chart blueprint
@@ -367,6 +386,11 @@ def create_app():
     app.register_blueprint(arbitrage_bp)  # Register Arbitrage blueprint
     app.register_blueprint(flow_bp)  # Register Flow blueprint
     app.register_blueprint(agent_bp)  # Register Agent blueprint
+    app.register_blueprint(agent_commands_bp)  # Bots run commands
+    app.register_blueprint(agent_media_bp)  # Connector media in the Agent chat
+    app.register_blueprint(agent_transfer_bp)
+    app.register_blueprint(agent_views_bp)  # Data and values of Agent chat views
+    app.register_blueprint(agent_backtests_bp)  # The agent's backtest files
     app.register_blueprint(broker_credentials_bp)  # Register Broker credentials blueprint
     app.register_blueprint(broker_config_bp)  # Broker Configuration and Select Broker
     app.register_blueprint(system_permissions_bp)  # Register System permissions blueprint
@@ -444,14 +468,17 @@ def create_app():
         # Boot warnings for non-default security postures so an admin
         # who flipped these months ago and forgot is reminded on every
         # restart (security review finding L-3).
-        if os.getenv("MCP_OAUTH_WRITE_SCOPE_ENABLED", "True").lower() == "true":
+        from utils.mcp_oauth_policy import approval_required, order_placement_allowed
+
+        if order_placement_allowed():
             logger.warning(
-                "[MCP] write:orders scope is ENABLED — MCP clients can place real orders."
+                "[MCP] Order placement is ON: connected AI clients can place, modify "
+                "and cancel real orders. Turn it off under Admin > Remote MCP."
             )
-        if os.getenv("MCP_OAUTH_REQUIRE_APPROVAL", "False").lower() != "true":
+        if not approval_required():
             logger.warning(
-                "[MCP] DCR auto-approval is ENABLED — any DCR registration "
-                "can immediately complete OAuth without admin review."
+                "[MCP] Approval of new connectors is OFF: any registration can complete "
+                "sign-in without admin review. Turn it on under Admin > Remote MCP."
             )
 
         logger.info("Remote MCP blueprints registered (OAuth + JSON-RPC dispatch + SSE).")
@@ -473,6 +500,12 @@ def create_app():
 
         # Exempt broker callback endpoints from CSRF protection (OAuth callbacks from external providers)
         csrf.exempt(app.view_functions["brlogin.broker_callback"])
+
+        # The ChatGPT sign-in upload comes from a tool on the trader's own
+        # computer with no session or CSRF token; its single-use import code is
+        # the credential.
+        for name in AGENT_CSRF_EXEMPT_VIEWS:
+            csrf.exempt(app.view_functions[name])
 
         # auth.logout is deliberately NOT exempt. It is not "safe" in the CSRF
         # sense: it revokes the broker token, publishes CACHE_INVALIDATE_ALL
@@ -810,8 +843,10 @@ def setup_environment(app):
                 ("Alert Channels DB", ensure_alert_channel_tables_exists),
                 ("Chart Sync DB", ensure_chart_sync_tables_exists),
                 ("Leverage DB", ensure_leverage_tables_exists),
+                ("IV History DB", ensure_iv_history_tables_exists),
                 ("Strategy Portfolio DB", ensure_strategy_portfolio_tables_exists),
                 ("Agent DB", ensure_agent_tables_exists),
+                ("EOD Reports DB", ensure_eod_reports_tables_exists),
                 # Created here, not left to APScheduler's own CREATE TABLE in
                 # scheduler.start(). That DDL would otherwise run further down
                 # this function, after db_ready releases the rest of the boot,
@@ -980,11 +1015,30 @@ def setup_environment(app):
                 name="WhatsAppAutoStart",
             ).start()
 
+            try:
+                from blueprints.agent import (
+                    background_engine,
+                    queue_channel_message,
+                    start_channel_resume,
+                    start_channel_turn,
+                    start_unattended_turn,
+                )
+                from services.agent import chat_bridge
+                from services.agent import clock as agent_clock
+
+                agent_clock.start(app, start_unattended_turn, background_engine)
+                chat_bridge.connect(
+                    app, start_channel_turn, start_channel_resume, queue_channel_message
+                )
+            except Exception:
+                logger.exception("Could not start the agent clock")
+
             # Auto-start analyzer mode services (depends on DB being ready)
             try:
+                from database.agent_db import any_paper_bot
                 from database.settings_db import get_analyze_mode
 
-                if get_analyze_mode():
+                if get_analyze_mode() or any_paper_bot():
                     from sandbox.execution_thread import start_execution_engine
                     from sandbox.squareoff_thread import start_squareoff_scheduler
 
@@ -1058,6 +1112,13 @@ def setup_environment(app):
                         logger.error(f"Failed to initialize Telegram bot: {message}")
             except Exception as e:
                 logger.error(f"Error auto-starting Telegram bot: {e}")
+
+            try:
+                from services.update_check import checker as update_checker
+
+                update_checker.start()
+            except Exception:
+                logger.exception("Could not start the update check")
 
     threading.Thread(target=_init_databases_and_schedulers, daemon=True).start()
 

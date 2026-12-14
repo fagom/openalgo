@@ -45,6 +45,7 @@ const Search = lazy(() => import('@/pages/Search'))
 const ApiKey = lazy(() => import('@/pages/ApiKey'))
 const AgentIndex = lazy(() => import('@/pages/agent/AgentIndex'))
 const AgentConfig = lazy(() => import('@/pages/agent/AgentConfig'))
+const AgentAutomations = lazy(() => import('@/pages/agent/AgentAutomations'))
 const Profile = lazy(() => import('@/pages/Profile'))
 const MasterContract = lazy(() => import('@/pages/MasterContract'))
 const ActionCenter = lazy(() => import('@/pages/ActionCenter'))
@@ -55,6 +56,7 @@ const Platforms = lazy(() => import('@/pages/Platforms'))
 const TradingView = lazy(() => import('@/pages/TradingView'))
 const GoCharting = lazy(() => import('@/pages/GoCharting'))
 const PnLTracker = lazy(() => import('@/pages/PnLTracker'))
+const EodReports = lazy(() => import('@/pages/EodReports'))
 
 // Sandbox & Analyzer
 const Sandbox = lazy(() => import('@/pages/Sandbox'))
@@ -86,6 +88,7 @@ const GEXDashboard = lazy(() => import('@/pages/GEXDashboard'))
 const StrikeProfile = lazy(() => import('@/pages/StrikeProfile'))
 const IVSmile = lazy(() => import('@/pages/IVSmile'))
 const OIProfile = lazy(() => import('@/pages/OIProfile'))
+const InstrumentOverview = lazy(() => import('@/pages/InstrumentOverview'))
 const Arbitrage = lazy(() => import('@/pages/Arbitrage'))
 const StrategyBuilder = lazy(() => import('@/pages/StrategyBuilder'))
 const StrategyPortfolio = lazy(() => import('@/pages/StrategyPortfolio'))
@@ -232,6 +235,7 @@ function App() {
                 <Route path="/sector-rotation" element={<SectorRotation />} />
                 <Route path="/gocharting" element={<GoCharting />} />
                 <Route path="/pnl-tracker" element={<PnLTracker />} />
+                <Route path="/eod-reports" element={<EodReports />} />
                 {/* Phase 4: Sandbox & Analyzer */}
                 <Route path="/sandbox" element={<Sandbox />} />
                 <Route path="/sandbox/mypnl" element={<SandboxPnL />} />
@@ -253,6 +257,7 @@ function App() {
                 <Route path="/strikeprofile" element={<StrikeProfile />} />
                 <Route path="/ivsmile" element={<IVSmile />} />
                 <Route path="/oiprofile" element={<OIProfile />} />
+                <Route path="/instrument" element={<InstrumentOverview />} />
                 <Route path="/arbitrage" element={<Arbitrage />} />
                 <Route path="/strategybuilder" element={<StrategyBuilder />} />
                 <Route path="/strategybuilder/portfolio" element={<StrategyPortfolio />} />
@@ -341,11 +346,15 @@ function App() {
                     Layout's centred, page-scrolling container cannot hold that,
                     so it renders its own Navbar like /trading does. */}
                 <Route path="/agent" element={<AgentIndex />} />
+                <Route path="/agent/c/:conversationId" element={<AgentIndex />} />
+                <Route path="/agent/inbox" element={<AgentIndex />} />
                 {/* Config shares the agent's shell rather than Layout's: the
                     registry and the provider catalog are wide, and a returning
                     operator moves between the two surfaces without the chrome
                     changing under them. */}
-                <Route path="/agent/config" element={<AgentConfig />} />
+                <Route path="/agent/config/:section?" element={<AgentConfig />} />
+                <Route path="/agent/config/connectors/:kind/:name" element={<AgentConfig />} />
+                <Route path="/agent/automations/:bot?" element={<AgentAutomations />} />
                 <Route path="/historify" element={<Historify />} />
                 <Route path="/historify/charts" element={<HistorifyCharts />} />
                 <Route path="/historify/charts/:symbol" element={<HistorifyCharts />} />

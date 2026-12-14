@@ -9,9 +9,15 @@
  * premium.
  */
 
-import { type Bar, CandleBuilder, type DataLoadingSnapshot, intervalToSeconds, type SeriesApi } from 'openalgo-charts'
+import {
+  type Bar,
+  CandleBuilder,
+  type DataLoadingSnapshot,
+  intervalToSeconds,
+  type SeriesApi,
+} from 'openalgo-charts'
 import type { Widget } from 'openalgo-charts/widget'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import {
   type StrategyChartData,
   type StrategyChartPoint,
@@ -19,6 +25,7 @@ import {
 } from '@/api/strategy-chart'
 import { useMarketData } from '@/hooks/useMarketData'
 import { createStrategyChartFeed, type StrategyFeedRequest } from '@/lib/chart/feeds/strategyFeed'
+import { getChartPalette } from '@/lib/chartTheme'
 import type { StrategyLeg } from '@/lib/strategyMath'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
@@ -130,9 +137,8 @@ export default function StrategyChartTab({
   }, [showUnderlying])
 
   const colors = useMemo(() => {
-    if (appMode === 'analyzer') return { underlying: '#fbbf24', combined: '#a78bfa' }
-    if (mode === 'dark') return { underlying: '#fbbf24', combined: '#a78bfa' }
-    return { underlying: '#d97706', combined: '#7c3aed' }
+    const p = getChartPalette(mode, appMode)
+    return { underlying: p.warning, combined: p.primary }
   }, [mode, appMode])
 
   const payloadLegs = useMemo(
@@ -157,8 +163,7 @@ export default function StrategyChartTab({
    * keep its identity while all of this changes. See `StrategyFeedOptions.read`
    * for why that matters.
    */
-  const request = useRef<StrategyFeedRequest | null>(null)
-  request.current =
+  const feedRequest: StrategyFeedRequest | null =
     underlying && exchange
       ? {
           underlying,
@@ -168,6 +173,13 @@ export default function StrategyChartTab({
           legs: payloadLegs,
         }
       : null
+
+  const request = useRef(feedRequest)
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    request.current = feedRequest
+  })
 
   const feed = useMemo(
     () =>
@@ -207,6 +219,7 @@ export default function StrategyChartTab({
   // The builder follows the controller: seeded from whatever it loads, so the
   // first tick continues the bar history ended on, and reconciled with what a
   // repair brings so its next tick does not write stale values back over it.
+  // react-doctor-disable-next-line react-doctor/no-event-handler -- this effect subscribes to the widget data controller and returns the unsubscribe; the if it reads tests a local snapshot from data.getState(), not React state
   useEffect(() => {
     const data = widget?.dataController
     if (!data) return
@@ -269,7 +282,6 @@ export default function StrategyChartTab({
   }, [marketData, widget, payloadLegs])
 
   // The timeframe list the broker actually serves, fetched once.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: mount-only; `interval` is read to seed a default and must not re-trigger the fetch
   useEffect(() => {
     let cancelled = false
     void (async () => {
@@ -283,9 +295,11 @@ export default function StrategyChartTab({
         ]
         if (all.length === 0) return
         setIntervals(all)
-        if (!all.includes(interval)) {
-          setInterval(all.includes('5m') ? '5m' : (all[0] ?? '5m'))
-        }
+        // Against the timeframe chosen by now, not the one at mount: a pick
+        // made while the list was loading stands if the broker serves it.
+        setInterval((current) =>
+          all.includes(current) ? current : all.includes('5m') ? '5m' : (all[0] ?? '5m')
+        )
       } catch {
         // Keep the defaults. An unreachable interval list is not a reason to
         // leave the tab without a timeframe control.
@@ -307,7 +321,9 @@ export default function StrategyChartTab({
   // Read through a ref so the series is created with the current choice
   // without recreating it on every toggle.
   const underlyingOn = useRef(showUnderlying)
-  underlyingOn.current = showUnderlying
+  useInsertionEffect(() => {
+    underlyingOn.current = showUnderlying
+  })
   useEffect(() => {
     if (!widget) {
       overlay.current = null
@@ -458,17 +474,17 @@ export default function StrategyChartTab({
       notices={
         <>
           {loadError ? (
-            <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-[11px] text-red-700 dark:text-red-400">
+            <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-1.5 text-[11px] text-destructive">
               {loadError}
             </div>
           ) : null}
           {hasFuturesLeg ? (
-            <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-700 dark:text-amber-400">
+            <div className="rounded-md border border-warning/30 bg-warning/10 px-3 py-1.5 text-[11px] text-warning">
               Futures legs are excluded from the combined premium: price levels are not premia.
             </div>
           ) : null}
           {chartData && !chartData.underlying_available ? (
-            <div className="rounded-md border border-blue-500/30 bg-blue-500/10 px-3 py-1.5 text-[11px] text-blue-700 dark:text-blue-400">
+            <div className="rounded-md border border-primary/30 bg-primary/10 px-3 py-1.5 text-[11px] text-primary">
               Your broker does not return {interval} candles for the underlying index, so only the
               strategy premium is drawn. Try a coarser interval to see the underlying overlay.
             </div>

@@ -92,6 +92,18 @@ export function CustomLegsFields({
   // stays collapsed so a four-leg condor still fits the sidebar.
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set([0]))
 
+  // A key per row, kept beside the legs rather than stored in them, so the
+  // node holds exactly what the executor reads. A row keeps state of its own
+  // (a strike or expiry being typed rather than picked), and that state has to
+  // stay with its leg when a leg above it is removed or duplicated, which an
+  // index key would hand to the next leg down.
+  const [rows, setRows] = useState(() => ({ next: legs.length, ids: legs.map((_, i) => i) }))
+  // The legs changed length without going through this panel (an import, an
+  // undo): every row starts afresh. Settles in one pass, since the lengths
+  // then agree.
+  const rowIds = rows.ids.length === legs.length ? rows.ids : legs.map((_, i) => rows.next + i)
+  if (rowIds !== rows.ids) setRows({ next: rows.next + legs.length, ids: rowIds })
+
   const commit = (next: CustomLeg[]) => onChange(serializeCustomLegs(next))
 
   const update = (index: number, patch: Partial<CustomLeg>) =>
@@ -99,11 +111,17 @@ export function CustomLegsFields({
 
   const addLeg = () => {
     setExpanded(new Set([legs.length]))
+    setRows((r) => ({ next: r.next + 1, ids: [...r.ids, r.next] }))
     commit([...legs, { ...EMPTY_CUSTOM_LEG, quantity: String(commonQuantity || 1) }])
   }
 
   const duplicateLeg = (index: number) => {
     setExpanded(new Set([index + 1]))
+    setRows((r) => {
+      const ids = [...r.ids]
+      ids.splice(index + 1, 0, r.next)
+      return { next: r.next + 1, ids }
+    })
     const next = [...legs]
     next.splice(index + 1, 0, { ...legs[index] })
     commit(next)
@@ -111,6 +129,7 @@ export function CustomLegsFields({
 
   const removeLeg = (index: number) => {
     setExpanded(new Set())
+    setRows((r) => ({ next: r.next, ids: r.ids.filter((_, i) => i !== index) }))
     commit(legs.filter((_, i) => i !== index))
   }
 
@@ -122,6 +141,7 @@ export function CustomLegsFields({
     })
     if (!seeded.length) return
     setExpanded(new Set())
+    setRows((r) => ({ next: r.next + seeded.length, ids: seeded.map((_, i) => r.next + i) }))
     commit(seeded)
   }
 
@@ -162,9 +182,7 @@ export function CustomLegsFields({
       ) : (
         legs.map((leg, index) => (
           <LegRow
-            // Legs carry no id and are reordered only by add or delete, so the
-            // index is the identity here.
-            key={index}
+            key={rowIds[index]}
             leg={leg}
             index={index}
             open={expanded.has(index)}
@@ -194,7 +212,7 @@ export function CustomLegsFields({
         disabled={legs.length >= MAX_CUSTOM_LEGS}
         onClick={addLeg}
       >
-        <Plus className="mr-1 h-3 w-3" />
+        <Plus className="mr-1 size-4" />
         Add Leg
       </Button>
 
@@ -324,7 +342,10 @@ function LegRow({
   const describedBy = (field: keyof CustomLeg) =>
     problems[field] ? `${id(String(field))}-error` : undefined
 
-  const Problem = ({ field }: { field: keyof CustomLeg }) =>
+  // A render helper called as a function, not a component: a component
+  // declared in here would be a new type on every render and remount its
+  // message each time.
+  const problem = (field: keyof CustomLeg) =>
     problems[field] ? (
       <p id={`${id(String(field))}-error`} className="text-[10px] text-destructive">
         {problems[field]}
@@ -346,9 +367,9 @@ function LegRow({
           className="flex min-w-0 flex-1 items-center gap-1 text-left"
         >
           {open ? (
-            <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+            <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
           ) : (
-            <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
           )}
           <span className="shrink-0 text-[10px] font-medium text-muted-foreground">
             {index + 1}
@@ -356,7 +377,7 @@ function LegRow({
           <span
             className={cn(
               'truncate font-mono text-[10px]',
-              leg.action === 'BUY' ? 'text-green-600' : 'text-red-600'
+              leg.action === 'BUY' ? 'text-buy' : 'text-destructive'
             )}
           >
             {describeLeg(leg)}
@@ -370,7 +391,7 @@ function LegRow({
           onClick={onDuplicate}
           aria-label={`Duplicate leg ${index + 1}`}
         >
-          <Copy className="h-3 w-3" />
+          <Copy className="size-4" />
         </Button>
         <Button
           type="button"
@@ -380,7 +401,7 @@ function LegRow({
           onClick={onRemove}
           aria-label={`Remove leg ${index + 1}`}
         >
-          <Trash2 className="h-3 w-3" />
+          <Trash2 className="size-4" />
         </Button>
       </div>
 
@@ -402,8 +423,8 @@ function LegRow({
                   'rounded-lg border py-1.5 text-xs font-semibold',
                   leg.action === side
                     ? side === 'BUY'
-                      ? 'border-green-500 bg-green-500/20 text-green-600'
-                      : 'border-red-500 bg-red-500/20 text-red-600'
+                      ? 'border-buy/60 bg-buy/20 text-buy'
+                      : 'border-destructive/60 bg-destructive/20 text-destructive'
                     : 'border-border bg-muted'
                 )}
               >
@@ -486,7 +507,7 @@ function LegRow({
                         <span
                           className={cn(
                             'text-[10px]',
-                            row.label === 'ATM' ? 'text-amber-500' : 'text-muted-foreground'
+                            row.label === 'ATM' ? 'text-warning' : 'text-muted-foreground'
                           )}
                         >
                           {row.label}
@@ -508,7 +529,7 @@ function LegRow({
                 onChange={(e) => onUpdate({ strike: e.target.value })}
               />
             )}
-            <Problem field={leg.strikeMode === 'STRIKE' ? 'strike' : 'offset'} />
+            {problem(leg.strikeMode === 'STRIKE' ? 'strike' : 'offset')}
             {leg.strikeMode === 'STRIKE' && listedStrikes.length > 0 && (
               <button
                 type="button"
@@ -557,7 +578,7 @@ function LegRow({
                 </SelectContent>
               </Select>
             )}
-            <Problem field="expiry" />
+            {problem('expiry')}
             {!pinnedExpiry && effectiveExpiry && (
               // Only shown while the leg is still following the node, because
               // that is the state whose behaviour is not visible from the date.
@@ -586,7 +607,7 @@ function LegRow({
               aria-describedby={describedBy('quantity')}
               onChange={(e) => onUpdate({ quantity: e.target.value })}
             />
-            <Problem field="quantity" />
+            {problem('quantity')}
           </div>
 
           <div className="space-y-1">
@@ -644,7 +665,7 @@ function LegRow({
                 aria-describedby={describedBy('price')}
                 onChange={(e) => onUpdate({ price: e.target.value })}
               />
-              <Problem field="price" />
+              {problem('price')}
             </div>
           )}
 
@@ -661,7 +682,7 @@ function LegRow({
                 aria-describedby={describedBy('triggerPrice')}
                 onChange={(e) => onUpdate({ triggerPrice: e.target.value })}
               />
-              <Problem field="triggerPrice" />
+              {problem('triggerPrice')}
             </div>
           )}
 
@@ -678,7 +699,7 @@ function LegRow({
               aria-describedby={describedBy('splitSize')}
               onChange={(e) => onUpdate({ splitSize: e.target.value })}
             />
-            <Problem field="splitSize" />
+            {problem('splitSize')}
           </div>
 
           <ContractHint

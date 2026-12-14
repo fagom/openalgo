@@ -26,6 +26,32 @@ from websocket_proxy.mapping import SymbolMapper
 from .dhan_mapping import DhanCapabilityRegistry, DhanExchangeMapper
 from .dhan_websocket import DhanWebSocket
 
+# Dhan's feed has stamped last-trade-time two ways: IST wall-clock encoded as a
+# UTC epoch (5h30m ahead of true time, measured September 2026) and a true UTC
+# epoch (measured 14 December 2026). Consumers (the /trading candle builder
+# among them) bucket ticks by this value, so it must be a true epoch: a shifted
+# value opens a candle 5.5 hours in the future, and correcting a value that was
+# already true puts every live tick 5.5 hours in the past, before the session,
+# so the forming candle never moves until the next history refresh.
+IST_OFFSET_SECONDS = 19800
+# A true trade time is never hours ahead of the clock; a shifted one is 5h30m
+# ahead. Anything past this margin is taken as shifted.
+_SHIFTED_LTT_MARGIN_SECONDS = 2 * 3600
+
+
+def _ltt_to_epoch(ltt: Any, now: float | None = None) -> int:
+    """Return Dhan's last-trade-time as a true UTC epoch in seconds, or 0."""
+    try:
+        value = int(ltt or 0)
+    except (TypeError, ValueError):
+        return 0
+    if value <= IST_OFFSET_SECONDS:
+        return 0
+    current = time.time() if now is None else now
+    if value - current > _SHIFTED_LTT_MARGIN_SECONDS:
+        return value - IST_OFFSET_SECONDS
+    return value
+
 
 class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
     """Dhan-specific implementation of the WebSocket adapter"""
@@ -891,13 +917,13 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
         base_data = {"symbol": symbol, "exchange": exchange, "timestamp": int(time.time() * 1000)}
 
         if data_type == "ticker":
-            ltt = data.get("ltt", 0)
+            ltt = _ltt_to_epoch(data.get("ltt"))
             base_data.update(
                 {"mode": 1, "ltp": data.get("ltp", 0), "ltt": ltt, "last_trade_time": ltt}
             )
 
         elif data_type in ("quote", "full"):
-            ltt = data.get("ltt", 0)
+            ltt = _ltt_to_epoch(data.get("ltt"))
             base_data.update(
                 {
                     "mode": 2 if data_type == "quote" else 3,

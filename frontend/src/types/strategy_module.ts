@@ -558,19 +558,18 @@ export const TAB_DEFAULT_EXCHANGE: Record<UniverseTab, string> = {
   mcx: 'MCX',
 }
 
-/** A strike named relative to the money - the validator's `ATM_OFFSETS`. */
+/** How many strikes either side of the money a leg can name - the validator's `MAX_ATM_OFFSET`. */
+export const MAX_ATM_OFFSET = 50
+
+/**
+ * A strike named relative to the money - the validator's `ATM_OFFSETS`.
+ * Listed in chain order (ITM50 down to ITM1, ATM, OTM1 up to OTM50), so the
+ * dropdown opens on ATM with the near strikes either side of it.
+ */
 export const ATM_OFFSETS: string[] = [
+  ...Array.from({ length: MAX_ATM_OFFSET }, (_, i) => `ITM${MAX_ATM_OFFSET - i}`),
   'ATM',
-  'ITM1',
-  'ITM2',
-  'ITM3',
-  'ITM4',
-  'ITM5',
-  'OTM1',
-  'OTM2',
-  'OTM3',
-  'OTM4',
-  'OTM5',
+  ...Array.from({ length: MAX_ATM_OFFSET }, (_, i) => `OTM${i + 1}`),
 ]
 
 export const STRATEGY_KIND_LABELS: Record<StrategyKind, string> = {
@@ -1260,7 +1259,7 @@ export function formatDuration(minutes: number): string {
 /** Colour class for a signed number: green up, red down, inherited at zero. */
 export function pnlToneClass(value: number | null | undefined): string {
   if (value == null || Number.isNaN(value)) return ''
-  if (value > 0) return 'text-green-600'
-  if (value < 0) return 'text-red-600'
+  if (value > 0) return 'text-profit'
+  if (value < 0) return 'text-loss'
   return ''
 }

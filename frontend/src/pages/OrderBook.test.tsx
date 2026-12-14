@@ -112,7 +112,7 @@ async function renderOrderBook(orders: Order[], statistics: OrderStats = STATS) 
 }
 
 function rowOf(symbol: string) {
-  const row = screen.getByText(symbol).closest('tr')
+  const row = screen.getByText(symbol).closest('[data-order-row]')
   if (!row) throw new Error(`no row for ${symbol}`)
   return within(row)
 }

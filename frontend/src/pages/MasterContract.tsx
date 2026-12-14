@@ -10,21 +10,15 @@ import {
   Server,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { fetchCSRFToken } from '@/api/client'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
+import { readJsonReply } from '@/lib/jsonReply'
 import { showToast } from '@/utils/toast'
-
-async function fetchCSRFToken(): Promise<string> {
-  const response = await fetch('/auth/csrf-token', {
-    credentials: 'include',
-  })
-  const data = await response.json()
-  return data.csrf_token
-}
 
 interface SmartDownload {
   should_download: boolean
@@ -91,13 +85,13 @@ function formatDuration(seconds: number | null): string {
 function getStatusColor(status: string): string {
   switch (status) {
     case 'success':
-      return 'text-green-500'
+      return 'text-profit'
     case 'downloading':
-      return 'text-blue-500'
+      return 'text-primary'
     case 'error':
-      return 'text-red-500'
+      return 'text-loss'
     case 'pending':
-      return 'text-yellow-500'
+      return 'text-warning'
     default:
       return 'text-muted-foreground'
   }
@@ -106,13 +100,13 @@ function getStatusColor(status: string): string {
 function getStatusIcon(status: string) {
   switch (status) {
     case 'success':
-      return <CheckCircle2 className="h-5 w-5 text-green-500" />
+      return <CheckCircle2 className="h-5 w-5 text-profit" />
     case 'downloading':
-      return <Loader2 className="h-5 w-5 text-blue-500 animate-spin" />
+      return <Loader2 className="h-5 w-5 text-primary animate-spin" />
     case 'error':
-      return <AlertCircle className="h-5 w-5 text-red-500" />
+      return <AlertCircle className="h-5 w-5 text-loss" />
     case 'pending':
-      return <Clock className="h-5 w-5 text-yellow-500" />
+      return <Clock className="h-5 w-5 text-warning" />
     default:
       return <AlertCircle className="h-5 w-5 text-muted-foreground" />
   }
@@ -226,7 +220,7 @@ export default function MasterContract() {
         body: JSON.stringify({ force: true }),
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success' || data.started) {
         showToast.success('Master contract download started')
@@ -257,7 +251,7 @@ export default function MasterContract() {
         credentials: 'include',
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         showToast.success('Cache reloaded successfully')

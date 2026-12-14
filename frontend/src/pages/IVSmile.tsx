@@ -22,8 +22,15 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { CHART_FONT, getChartPalette, withAlpha } from '@/lib/chartTheme'
 import Plot from '@/lib/Plot2D'
 import { serverSentence } from '@/lib/serverSentence'
+import {
+  formatIndian,
+  formatPercent,
+  formatStrike,
+  PLOTLY_INDIAN_LOCALE,
+} from '@/lib/trading/format'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -43,8 +50,6 @@ function convertExpiryForAPI(expiry: string): string {
 export default function IVSmile() {
   const { mode, appMode } = useThemeStore()
   const { toolsFnoExchanges, defaultToolsFnoExchange, defaultUnderlyings } = useSupportedExchanges()
-  const isAnalyzer = appMode === 'analyzer'
-  const isDark = mode === 'dark' || isAnalyzer
 
   const [selectedExchange, setSelectedExchange] = useState(defaultToolsFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(
@@ -161,6 +166,7 @@ export default function IVSmile() {
     if (selectedExpiry) {
       fetchIVSmileData()
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- fires only on an expiry change; following fetchIVSmileData would refetch mid exchange switch with a mixed exchange and underlying, and its replies are ordered by requestIdRef
   }, [selectedExpiry])
 
   // Auto-refresh
@@ -177,29 +183,26 @@ export default function IVSmile() {
   }, [autoRefresh, fetchIVSmileData, selectedExpiry])
 
   // Theme colors for Plotly
-  const themeColors = useMemo(
-    () => ({
+  const themeColors = useMemo(() => {
+    const p = getChartPalette(mode, appMode)
+    return {
       bg: 'rgba(0,0,0,0)',
       paper: 'rgba(0,0,0,0)',
-      text: isDark ? '#e0e0e0' : '#333333',
-      grid: isDark
-        ? isAnalyzer
-          ? 'rgba(180,160,255,0.1)'
-          : 'rgba(255,255,255,0.1)'
-        : 'rgba(0,0,0,0.08)',
-      callIV: '#3b82f6',
-      putIV: '#ef4444',
-      spotLine: isDark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.5)',
-      hoverBg: isDark ? (isAnalyzer ? '#2d2545' : '#1e293b') : '#ffffff',
-      hoverFont: isDark ? '#e0e0e0' : '#333333',
-      hoverBorder: isDark ? (isAnalyzer ? '#7c3aed' : '#475569') : '#e2e8f0',
-    }),
-    [isDark, isAnalyzer]
-  )
+      text: p.text,
+      grid: p.grid,
+      callIV: p.primary,
+      putIV: p.down,
+      spotLine: withAlpha(p.text, 0.55),
+      hoverBg: p.tooltipBg,
+      hoverFont: p.tooltipText,
+      hoverBorder: p.tooltipBorder,
+    }
+  }, [mode, appMode])
 
   // Plotly config
   const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
     () => ({
+      ...PLOTLY_INDIAN_LOCALE,
       displayModeBar: true,
       displaylogo: false,
       modeBarButtonsToRemove: [
@@ -241,7 +244,7 @@ export default function IVSmile() {
         name: 'Call IV',
         line: { color: themeColors.callIV, width: 2.5 },
         marker: { size: 4, color: themeColors.callIV },
-        hovertemplate: 'Strike: %{x}<br>Call IV: %{y:.2f}%<extra></extra>',
+        hovertemplate: 'Strike: %{x:,}<br>Call IV: %{y:.2f}%<extra></extra>',
         connectgaps: true,
       },
       {
@@ -252,7 +255,7 @@ export default function IVSmile() {
         name: 'Put IV',
         line: { color: themeColors.putIV, width: 2.5 },
         marker: { size: 4, color: themeColors.putIV },
-        hovertemplate: 'Strike: %{x}<br>Put IV: %{y:.2f}%<extra></extra>',
+        hovertemplate: 'Strike: %{x:,}<br>Put IV: %{y:.2f}%<extra></extra>',
         connectgaps: true,
       },
     ]
@@ -275,7 +278,7 @@ export default function IVSmile() {
         x: spotPrice,
         y: 1,
         yref: 'paper' as const,
-        text: `Spot ${spotPrice?.toFixed(1)}`,
+        text: `Spot ${formatIndian(spotPrice, 2)}`,
         showarrow: false,
         font: { color: themeColors.text, size: 11 },
         yanchor: 'bottom' as const,
@@ -304,7 +307,7 @@ export default function IVSmile() {
       },
       paper_bgcolor: themeColors.paper,
       plot_bgcolor: themeColors.bg,
-      font: { color: themeColors.text, family: 'system-ui, sans-serif' },
+      font: { color: themeColors.text, family: CHART_FONT },
       hovermode: 'x unified' as const,
       hoverlabel: {
         bgcolor: themeColors.hoverBg,
@@ -323,6 +326,7 @@ export default function IVSmile() {
       xaxis: {
         title: { text: 'Strike Price', font: { color: themeColors.text, size: 12 } },
         tickfont: { color: themeColors.text, size: 10 },
+        tickformat: ',',
         gridcolor: themeColors.grid,
         tickangle: -45,
       },
@@ -456,22 +460,89 @@ export default function IVSmile() {
       {ivData && ivData.status === 'success' && (
         <div className="flex flex-wrap gap-2">
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            Spot: {ivData.spot_price?.toFixed(1)}
+            Spot: {formatIndian(ivData.spot_price, 2)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            ATM: {ivData.atm_strike}
+            ATM: {formatStrike(ivData.atm_strike)}
           </Badge>
           {ivData.atm_iv !== null && ivData.atm_iv !== undefined && (
             <Badge variant="secondary" className="text-sm px-3 py-1">
-              ATM IV: {ivData.atm_iv}%
+              ATM IV: {formatPercent(ivData.atm_iv, 2)}
             </Badge>
           )}
           {ivData.skew !== null && ivData.skew !== undefined && (
             <Badge variant="secondary" className="text-sm px-3 py-1">
               Skew (25d): {ivData.skew > 0 ? '+' : ''}
-              {ivData.skew}%
+              {formatPercent(ivData.skew, 2)}
             </Badge>
           )}
+        </div>
+      )}
+
+      {/* IV Analytics: realized vol, VRP and IV Rank/Percentile. Realized vol
+          and VRP need only the underlying's own daily history, so they show
+          immediately; IV Rank/Percentile need a stored history of past daily
+          ATM IV readings this platform itself builds up one day at a time,
+          so they read "Building history" rather than a number until there
+          is enough of it to mean something. */}
+      {ivData && ivData.status === 'success' && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <Card>
+            <CardContent className="pt-6 space-y-1">
+              <p className="text-sm text-muted-foreground">Realized Vol (20d)</p>
+              <p className="text-xl font-bold">
+                {ivData.realized_vol_close != null ? `${ivData.realized_vol_close}%` : '--'}
+              </p>
+              {ivData.realized_vol_parkinson != null && (
+                <p className="text-xs text-muted-foreground">
+                  Parkinson: {ivData.realized_vol_parkinson}%
+                </p>
+              )}
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="pt-6 space-y-1">
+              <p className="text-sm text-muted-foreground">Variance Risk Premium</p>
+              <p
+                className={`text-xl font-bold ${ivData.vrp != null ? (ivData.vrp >= 0 ? 'text-profit' : 'text-loss') : ''}`}
+              >
+                {ivData.vrp != null ? `${ivData.vrp > 0 ? '+' : ''}${ivData.vrp}` : '--'}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {ivData.vrp != null
+                  ? ivData.vrp >= 0
+                    ? 'IV richer than realized -- edge to the seller'
+                    : 'IV cheaper than realized -- edge to the buyer'
+                  : 'ATM IV minus realized vol'}
+              </p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="pt-6 space-y-1">
+              <p className="text-sm text-muted-foreground">IV Rank</p>
+              <p className="text-xl font-bold">
+                {ivData.iv_rank != null ? `${ivData.iv_rank}` : '--'}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {ivData.iv_rank != null
+                  ? "Today's position in its own stored range"
+                  : `Building history (${ivData.iv_history_days ?? 0} day${ivData.iv_history_days === 1 ? '' : 's'} so far)`}
+              </p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="pt-6 space-y-1">
+              <p className="text-sm text-muted-foreground">IV Percentile</p>
+              <p className="text-xl font-bold">
+                {ivData.iv_percentile != null ? `${ivData.iv_percentile}` : '--'}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {ivData.iv_percentile != null
+                  ? 'Share of stored days at or below today'
+                  : 'Needs 20 days of stored history'}
+              </p>
+            </CardContent>
+          </Card>
         </div>
       )}
 
@@ -512,8 +583,8 @@ export default function IVSmile() {
                     <th className="text-left py-2 px-3 font-medium text-muted-foreground">
                       Strike
                     </th>
-                    <th className="text-right py-2 px-3 font-medium text-blue-500">Call IV</th>
-                    <th className="text-right py-2 px-3 font-medium text-red-500">Put IV</th>
+                    <th className="text-right py-2 px-3 font-medium text-primary">Call IV</th>
+                    <th className="text-right py-2 px-3 font-medium text-destructive">Put IV</th>
                     <th className="text-right py-2 px-3 font-medium text-muted-foreground">
                       Diff (PE-CE)
                     </th>
@@ -528,28 +599,28 @@ export default function IVSmile() {
                       }`}
                     >
                       <td className="py-2 px-3">
-                        {row.strike}
+                        {formatStrike(row.strike)}
                         {row.isATM && (
                           <span className="ml-1 text-xs text-muted-foreground">(ATM)</span>
                         )}
                       </td>
-                      <td className="text-right py-2 px-3 text-blue-500">
-                        {row.ce_iv !== null ? `${row.ce_iv}%` : '-'}
+                      <td className="text-right py-2 px-3 text-primary">
+                        {row.ce_iv !== null ? formatPercent(row.ce_iv, 2) : '-'}
                       </td>
-                      <td className="text-right py-2 px-3 text-red-500">
-                        {row.pe_iv !== null ? `${row.pe_iv}%` : '-'}
+                      <td className="text-right py-2 px-3 text-destructive">
+                        {row.pe_iv !== null ? formatPercent(row.pe_iv, 2) : '-'}
                       </td>
                       <td
                         className={`text-right py-2 px-3 ${
                           row.diff !== null && row.diff > 0
-                            ? 'text-red-500'
+                            ? 'text-loss'
                             : row.diff !== null && row.diff < 0
-                              ? 'text-blue-500'
+                              ? 'text-primary'
                               : 'text-muted-foreground'
                         }`}
                       >
                         {row.diff !== null
-                          ? `${row.diff > 0 ? '+' : ''}${row.diff.toFixed(2)}%`
+                          ? `${row.diff > 0 ? '+' : ''}${formatPercent(row.diff, 2)}`
                           : '-'}
                       </td>
                     </tr>

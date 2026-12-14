@@ -26,8 +26,10 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { CHART_FONT, getChartPalette, withAlpha } from '@/lib/chartTheme'
 import Plot from '@/lib/Plot2D'
 import { serverSentence } from '@/lib/serverSentence'
+import { formatDateTimeIst, formatIndian, PLOTLY_INDIAN_LOCALE } from '@/lib/trading/format'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -44,8 +46,7 @@ function convertExpiryForAPI(expiry: string): string {
 }
 
 function formatNum(n: number | undefined | null, digits = 2): string {
-  if (n == null || !Number.isFinite(n)) return '--'
-  return n.toLocaleString('en-IN', { maximumFractionDigits: digits })
+  return formatIndian(n, digits) || '--'
 }
 
 export default function GammaDensity() {
@@ -55,8 +56,6 @@ export default function GammaDensity() {
     defaultToolsFnoExchange: defaultFnoExchange,
     defaultUnderlyings,
   } = useSupportedExchanges()
-  const isAnalyzer = appMode === 'analyzer'
-  const isDark = mode === 'dark' || isAnalyzer
 
   const [selectedExchange, setSelectedExchange] = useState(defaultFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(
@@ -81,9 +80,12 @@ export default function GammaDensity() {
     )
   }, [defaultFnoExchange, fnoExchanges])
 
-  // Fetch underlyings when exchange changes
+  // Fetch underlyings when exchange changes. The defaults are module constants
+  // per exchange, so this reference changes only with the exchange or the
+  // broker's capabilities.
+  const exchangeDefaults = defaultUnderlyings[selectedExchange]
   useEffect(() => {
-    const defaults = defaultUnderlyings[selectedExchange] || []
+    const defaults = exchangeDefaults || []
     setUnderlyings(defaults)
     setSelectedUnderlying(defaults[0] || '')
     setExpiries([])
@@ -109,7 +111,7 @@ export default function GammaDensity() {
     return () => {
       cancelled = true
     }
-  }, [selectedExchange, defaultUnderlyings[selectedExchange]])
+  }, [selectedExchange, exchangeDefaults])
 
   // Fetch expiries when underlying changes
   useEffect(() => {
@@ -170,6 +172,7 @@ export default function GammaDensity() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: fire only on expiry change to avoid stale mixed-param requests during exchange/underlying switches
   useEffect(() => {
     if (selectedExpiry) fetchData()
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- fires only on an expiry change: fetchData also changes on an exchange or underlying switch, and running it then would send a request mixing the new and the old selection
   }, [selectedExpiry])
 
   useEffect(() => {
@@ -178,27 +181,23 @@ export default function GammaDensity() {
     return () => window.clearInterval(id)
   }, [autoRefresh, selectedExpiry, fetchData])
 
-  const themeColors = useMemo(
-    () => ({
+  const themeColors = useMemo(() => {
+    const p = getChartPalette(mode, appMode)
+    return {
       bg: 'rgba(0,0,0,0)',
-      text: isDark ? '#e0e0e0' : '#333333',
-      grid: isDark
-        ? isAnalyzer
-          ? 'rgba(180,160,255,0.1)'
-          : 'rgba(255,255,255,0.08)'
-        : 'rgba(0,0,0,0.08)',
-      density: '#f59e0b', // amber — Γ×OI line
-      densityFill: 'rgba(245,158,11,0.12)',
-      convexity: '#22c55e', // green — convexity bell
-      convexityFill: 'rgba(34,197,94,0.14)',
-      spot: isDark ? '#60a5fa' : '#2563eb',
-      band: isDark ? 'rgba(96,165,250,0.10)' : 'rgba(37,99,235,0.07)',
-      hoverBg: isDark ? (isAnalyzer ? '#2d2545' : '#1e293b') : '#ffffff',
-      hoverFont: isDark ? '#e0e0e0' : '#333333',
-      hoverBorder: isDark ? (isAnalyzer ? '#7c3aed' : '#475569') : '#e2e8f0',
-    }),
-    [isDark, isAnalyzer]
-  )
+      text: p.text,
+      grid: p.grid,
+      density: p.warning, // amber — Γ×OI line
+      densityFill: withAlpha(p.warning, 0.12),
+      convexity: p.up, // green — convexity bell
+      convexityFill: withAlpha(p.up, 0.14),
+      spot: p.primary,
+      band: withAlpha(p.primary, 0.08),
+      hoverBg: p.tooltipBg,
+      hoverFont: p.tooltipText,
+      hoverBorder: p.tooltipBorder,
+    }
+  }, [mode, appMode])
 
   // Build one Plotly panel (Intraday or To Expiry)
   const buildPanel = useCallback(
@@ -299,7 +298,7 @@ export default function GammaDensity() {
       const layout: Partial<PlotlyTypes.Layout> = {
         paper_bgcolor: themeColors.bg,
         plot_bgcolor: themeColors.bg,
-        font: { color: themeColors.text, family: 'system-ui, sans-serif' },
+        font: { color: themeColors.text, family: CHART_FONT },
         hovermode: 'x unified' as const,
         hoverlabel: {
           bgcolor: themeColors.hoverBg,
@@ -319,6 +318,7 @@ export default function GammaDensity() {
           range: [minK, maxK],
           title: { text: 'Strike / Price', font: { color: themeColors.text, size: 11 } },
           tickfont: { color: themeColors.text, size: 10 },
+          tickformat: ',',
           gridcolor: themeColors.grid,
         },
         yaxis: {
@@ -346,6 +346,7 @@ export default function GammaDensity() {
 
   const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
     () => ({
+      ...PLOTLY_INDIAN_LOCALE,
       displayModeBar: false,
       displaylogo: false,
       responsive: true,
@@ -466,7 +467,7 @@ export default function GammaDensity() {
       {/* Stat cards */}
       {hasData && (
         <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-3">
-          <StatCard label="Spot" value={formatNum(data?.spot_price, 1)} />
+          <StatCard label="Spot" value={formatNum(data?.spot_price, 2)} />
           <StatCard label="ATM IV" value={`${formatNum(data?.atm_iv)}%`} />
           <StatCard
             label="Sigma Move"
@@ -476,22 +477,22 @@ export default function GammaDensity() {
           <StatCard
             label="1σ Low"
             value={formatNum(data?.one_sigma_low, 0)}
-            valueClass="text-red-500"
+            valueClass="text-destructive"
           />
           <StatCard
             label="1σ High"
             value={formatNum(data?.one_sigma_high, 0)}
-            valueClass="text-green-500"
+            valueClass="text-success"
           />
           <StatCard
             label="2σ Lower Tail"
             value={formatNum(data?.two_sigma_low, 0)}
-            valueClass="text-red-500"
+            valueClass="text-destructive"
           />
           <StatCard
             label="2σ Upper Tail"
             value={formatNum(data?.two_sigma_high, 0)}
-            valueClass="text-green-500"
+            valueClass="text-success"
           />
           <StatCard label="DTE" value={formatNum(data?.dte_days, 1)} sub="days" />
         </div>
@@ -524,7 +525,7 @@ export default function GammaDensity() {
         concentrated — spot gravitates to (long gamma) or accelerates away from (short gamma) these
         zones. Greeks use the Black-76 model (opengreeks).
         {lastUpdated && (
-          <span className="ml-1">Last updated: {lastUpdated.toLocaleTimeString()}.</span>
+          <span className="ml-1">Last updated: {formatDateTimeIst(lastUpdated)} IST.</span>
         )}
       </p>
     </div>

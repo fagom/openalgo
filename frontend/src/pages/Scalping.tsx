@@ -1,5 +1,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useInsertionEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { scalpingApi } from '@/api/scalping'
 import { type QuotesData, tradingApi } from '@/api/trading'
 import { SetSLDialog } from '@/components/scalping/SetSLDialog'
@@ -51,7 +60,9 @@ const ScalpChart = lazy(() =>
   import('@/components/scalping/ScalpChart').then((m) => ({ default: m.ScalpChart }))
 )
 
-const DEFAULT_STRIKE_COUNT = 10
+// Strikes either side of ATM in the Call and Put strike lists. 50 is the most
+// the server returns; the list carries no quotes, so its length costs nothing.
+const DEFAULT_STRIKE_COUNT = 50
 const MAX_LOTS = 20
 const ORDER_COOLDOWN_MS = 120 // min gap between two order fires (anti double-fire)
 const ARMED_STORAGE_KEY = 'scalping.armed'
@@ -254,7 +265,7 @@ function Ticker({
             {ltp != null ? ltp.toFixed(decimals) : '—'}
           </span>
           {(change != null || changePercent != null) && (
-            <span className={`font-mono text-sm ${isUp ? 'text-green-600' : 'text-red-600'}`}>
+            <span className={`font-mono text-sm ${isUp ? 'text-profit' : 'text-loss'}`}>
               {isUp ? '+' : ''}
               {change != null ? change.toFixed(decimals) : ''}
               {changePercent != null ? ` (${changePercent.toFixed(2)}%)` : ''}
@@ -303,6 +314,13 @@ export default function Scalping() {
   const [product, setProduct] = useState<ScalpingProduct>('NRML')
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null)
 
+  // The terminal's persistent "current note" box: whatever is typed here is
+  // attached to whichever order fires next (by keypress), so a thesis can be
+  // typed once and cover several legs fired under it. Cleared manually, not
+  // automatically after a fire -- most scalps share one thesis across entry
+  // and exit legs.
+  const [noteText, setNoteText] = useState('')
+
   // Live charts are opt-in (default off) and heavy — when off, the ScalpChart
   // components don't mount, so they open no feed subscriptions. Both this toggle
   // and the timeframe below persist browser-side so the terminal reopens the way
@@ -348,8 +366,8 @@ export default function Scalping() {
   }, [chartTf])
 
   // Exchange change: equity → EQUITY segment; F&O → keep Options/Futures (default
-  // Options) + default underlying. Reset transient selections.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: run only on exchange change
+  // Options) + default underlying. Reset transient selections. isEquityExch
+  // follows the exchange, so this still runs only when the exchange changes.
   useEffect(() => {
     if (isEquityExch) {
       setSegment('EQUITY')
@@ -363,7 +381,7 @@ export default function Scalping() {
     setExpiry('')
     setCeStrike('')
     setPeStrike('')
-  }, [exchange])
+  }, [exchange, isEquityExch])
 
   // Default product per instrument class (MIS equity, NRML derivatives).
   useEffect(() => {
@@ -388,7 +406,7 @@ export default function Scalping() {
     enabled: !isEquityExch,
     staleTime: 5 * 60 * 1000, // master contracts change at most daily
   })
-  const allUnderlyings = allUndResp?.data ?? []
+  const allUnderlyings = useMemo(() => allUndResp?.data ?? [], [allUndResp])
   const underlyingMatches = useMemo(() => {
     const q = underlyingQuery.trim().toUpperCase()
     const list = q ? allUnderlyings.filter((u) => u.toUpperCase().includes(q)) : allUnderlyings
@@ -401,12 +419,13 @@ export default function Scalping() {
     queryFn: () => scalpingApi.getExpiry(underlying, exchange, 'options'),
     enabled: optionsMode && !!underlying,
   })
-  const expiries = expiryResp?.data ?? []
-  useEffect(() => {
-    if (optionsMode && underlying && !expiry && expiries.length > 0) {
-      setExpiry(expiries[0]) // nearest expiry
-    }
-  }, [expiries, underlying, expiry, optionsMode])
+  const expiries = useMemo(() => expiryResp?.data ?? [], [expiryResp])
+  // Default to the nearest expiry once the list arrives. Chosen while
+  // rendering, so the panel never shows an empty expiry for a frame; it settles
+  // at once, because the expiry is then set.
+  if (optionsMode && underlying && !expiry && expiries[0]) {
+    setExpiry(expiries[0]) // nearest expiry
+  }
 
   // Option chain (depends on underlying + expiry).
   const { data: chainResp } = useQuery({
@@ -426,18 +445,20 @@ export default function Scalping() {
     queryFn: () => scalpingApi.futures(underlying, exchange),
     enabled: !isEquityExch && segment === 'FUTURES' && !!underlying,
   })
-  const futContracts = futResp?.data ?? []
+  const futContracts = useMemo(() => futResp?.data ?? [], [futResp])
 
   // Default the futures contract to the nearest expiry when the list loads (and
   // keep a valid selection across underlying/exchange changes), so the Futures
   // panel shows a contract immediately instead of waiting for a manual pick.
-  useEffect(() => {
-    if (isEquityExch || segment !== 'FUTURES' || futContracts.length === 0) return
+  // Chosen while rendering; it settles at once, because the contract it picks
+  // is in the list.
+  if (!isEquityExch && segment === 'FUTURES' && futContracts.length > 0) {
     const stillValid = instrument && futContracts.some((c) => c.symbol === instrument.symbol)
-    if (stillValid) return
-    const c = futContracts[0] // nearest expiry (backend returns ascending)
-    setInstrument({ symbol: c.symbol, exchange, lotsize: c.lotsize, name: underlying })
-  }, [futContracts, isEquityExch, segment, instrument, exchange, underlying])
+    if (!stillValid) {
+      const c = futContracts[0] // nearest expiry (backend returns ascending)
+      setInstrument({ symbol: c.symbol, exchange, lotsize: c.lotsize, name: underlying })
+    }
+  }
 
   // Default the CE/PE strike to ATM when the chain loads — but preserve a valid
   // manual selection (only reset to ATM if the current pick isn't in this chain,
@@ -517,9 +538,11 @@ export default function Scalping() {
     queryKey: ['scalping', 'tracked', appMode],
     queryFn: () => scalpingApi.getTracked(),
   })
-  const positions = posResp?.data ?? []
-  const orders = ordResp?.data?.orders ?? []
-  const trades = trdResp?.data ?? []
+  // Memoised so an empty book is the same array from one render to the next,
+  // and the memos built on it only recompute when a reply changes it.
+  const positions = useMemo(() => posResp?.data ?? [], [posResp])
+  const orders = useMemo(() => ordResp?.data?.orders ?? [], [ordResp])
+  const trades = useMemo(() => trdResp?.data ?? [], [trdResp])
   const trackedKeys = useMemo(
     () => new Set((trackedResp?.data ?? []).map((t) => `${t.exchange}:${t.symbol}:${t.product}`)),
     [trackedResp]
@@ -643,6 +666,7 @@ export default function Scalping() {
       cancelled = true
       window.clearInterval(id)
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- keyed on symbolsKey, the content of symbols: the array is rebuilt whenever a book reply arrives, and the symbols this run captured always match its key
   }, [apiKey, symbolsKey])
 
   // Merged tick (live WS, MultiQuotes after-hours), field-by-field to avoid flicker.
@@ -675,16 +699,7 @@ export default function Scalping() {
 
   // Latest live data + predefined config for the (stable) order handler.
   const marketDataRef = useRef(marketData)
-  marketDataRef.current = marketData
-  const predefRef = useRef({
-    slOn: predefSlOn,
-    slValue: predefSlValue,
-    slUnit: predefSlUnit,
-    tgtOn: predefTgtOn,
-    tgtValue: predefTgtValue,
-    tgtUnit: predefTgtUnit,
-  })
-  predefRef.current = {
+  const predefConfig = {
     slOn: predefSlOn,
     slValue: predefSlValue,
     slUnit: predefSlUnit,
@@ -692,6 +707,13 @@ export default function Scalping() {
     tgtValue: predefTgtValue,
     tgtUnit: predefTgtUnit,
   }
+  const predefRef = useRef(predefConfig)
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    marketDataRef.current = marketData
+    predefRef.current = predefConfig
+  })
 
   // SL / target / trailing config + display. The engine that watches ticks and
   // fires exits runs SERVER-SIDE (services/scalping_risk_monitor_service.py) so
@@ -755,7 +777,7 @@ export default function Scalping() {
   }
 
   // Latest order-entry state for the (stable) keyboard handler — avoids stale closures.
-  const stateRef = useRef({
+  const entryState = {
     armed,
     lots,
     product,
@@ -765,18 +787,12 @@ export default function Scalping() {
     appMode,
     segment,
     equityShares,
-  })
-  stateRef.current = {
-    armed,
-    lots,
-    product,
-    ceLeg,
-    peLeg,
-    singleLeg,
-    appMode,
-    segment,
-    equityShares,
+    noteText,
   }
+  const stateRef = useRef(entryState)
+  useInsertionEffect(() => {
+    stateRef.current = entryState
+  })
 
   // Min gap between two order fires. Bounds the rate (prevents accidental
   // double-taps and held-key bursts) while still allowing deliberate fast
@@ -868,6 +884,7 @@ export default function Scalping() {
           product: s.product,
           lots: sentLots,
           ltp: legLtp != null && legLtp > 0 ? legLtp : undefined,
+          note: s.noteText.trim() || undefined,
         })
         setLastLatencyMs(Math.round(performance.now() - t0))
         if (res.status === 'success') {
@@ -1063,7 +1080,7 @@ export default function Scalping() {
       {/* Feed-status banner — a stale/lost feed mid-position is dangerous. The
           shared WebSocket manager auto-resubscribes active legs on reconnect. */}
       {!isAuthenticated && (
-        <div className="rounded-md border border-red-500/50 bg-red-500/10 px-4 py-2 text-sm text-red-700 dark:text-red-400">
+        <div className="rounded-md border border-destructive/50 bg-destructive/10 px-4 py-2 text-sm text-destructive">
           {isFallbackMode
             ? 'Live feed lost — using slower REST polling. Prices may lag; trade with caution.'
             : isConnected
@@ -1421,6 +1438,7 @@ export default function Scalping() {
                     variant="outline"
                     size="icon-sm"
                     onClick={() => setEquityShares((q) => Math.max(1, q - 1))}
+                    tooltip="Decrease quantity"
                   >
                     −
                   </Button>
@@ -1436,6 +1454,7 @@ export default function Scalping() {
                     variant="outline"
                     size="icon-sm"
                     onClick={() => setEquityShares((q) => q + 1)}
+                    tooltip="Increase quantity"
                   >
                     +
                   </Button>
@@ -1446,6 +1465,7 @@ export default function Scalping() {
                     variant="outline"
                     size="icon-sm"
                     onClick={() => setLots((n) => Math.max(1, n - 1))}
+                    tooltip="Decrease lots"
                   >
                     −
                   </Button>
@@ -1454,6 +1474,7 @@ export default function Scalping() {
                     variant="outline"
                     size="icon-sm"
                     onClick={() => setLots((n) => Math.min(MAX_LOTS, n + 1))}
+                    tooltip="Increase lots"
                   >
                     +
                   </Button>
@@ -1552,24 +1573,50 @@ export default function Scalping() {
               </span>
               <span>
                 MTM:{' '}
-                <span className={`font-semibold ${mtm >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                <span className={`font-semibold ${mtm >= 0 ? 'text-profit' : 'text-loss'}`}>
                   {mtm.toFixed(2)}
                 </span>
               </span>
             </div>
           </div>
 
+          {/* Persistent thesis note -- whatever's typed here is attached to
+              whichever order fires next (by arrow-key/click), so a thesis can
+              be typed once and cover several legs under it. Typing here is
+              exempt from the keyboard-shortcut handler (it ignores keydowns
+              while an input/textarea has focus), so it never fires an order. */}
+          <div className="flex items-center gap-2">
+            <span className="text-sm text-muted-foreground shrink-0">Thesis</span>
+            <Input
+              value={noteText}
+              onChange={(e) => setNoteText(e.target.value)}
+              placeholder="Why this trade -- attached to the next order(s) you fire"
+              maxLength={500}
+              className="flex-1"
+            />
+            {noteText && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setNoteText('')}
+                tooltip="Clear thesis note"
+              >
+                Clear
+              </Button>
+            )}
+          </div>
+
           {isSingle ? (
             <div className="grid grid-cols-2 gap-3">
               <Button
-                className="bg-green-600 hover:bg-green-700"
+                className="bg-success hover:bg-success/90"
                 disabled={!singleLeg}
                 onClick={() => submitOrder(singleLeg, 'BUY')}
               >
                 ↑ Buy {segment === 'EQUITY' ? 'Stock' : ''}
               </Button>
               <Button
-                className="bg-red-600 hover:bg-red-700"
+                className="bg-destructive hover:bg-destructive/90"
                 disabled={!singleLeg}
                 onClick={() => submitOrder(singleLeg, 'SELL')}
               >
@@ -1579,25 +1626,25 @@ export default function Scalping() {
           ) : (
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <Button
-                className="bg-green-600 hover:bg-green-700"
+                className="bg-success hover:bg-success/90"
                 onClick={() => submitOrder(ceLeg, 'BUY')}
               >
                 ↑ Buy Call
               </Button>
               <Button
-                className="bg-red-600 hover:bg-red-700"
+                className="bg-destructive hover:bg-destructive/90"
                 onClick={() => submitOrder(ceLeg, 'SELL')}
               >
                 ↓ Sell Call
               </Button>
               <Button
-                className="bg-green-600 hover:bg-green-700"
+                className="bg-success hover:bg-success/90"
                 onClick={() => submitOrder(peLeg, 'BUY')}
               >
                 → Buy Put
               </Button>
               <Button
-                className="bg-red-600 hover:bg-red-700"
+                className="bg-destructive hover:bg-destructive/90"
                 onClick={() => submitOrder(peLeg, 'SELL')}
               >
                 ← Sell Put
@@ -1686,9 +1733,9 @@ export default function Scalping() {
                       <TableCell
                         className={
                           r.side === 'BUY'
-                            ? 'text-green-600'
+                            ? 'text-buy'
                             : r.side === 'SELL'
-                              ? 'text-red-600'
+                              ? 'text-sell'
                               : 'text-muted-foreground'
                         }
                       >
@@ -1730,17 +1777,17 @@ export default function Scalping() {
                         )}
                       </TableCell>
                       <TableCell
-                        className={`text-right font-mono tabular-nums ${r.realizedPnl >= 0 ? 'text-green-600' : 'text-red-600'}`}
+                        className={`text-right font-mono tabular-nums ${r.realizedPnl >= 0 ? 'text-profit' : 'text-loss'}`}
                       >
                         {r.realizedPnl.toFixed(2)}
                       </TableCell>
                       <TableCell
-                        className={`text-right font-mono tabular-nums ${r.unrealizedPnl >= 0 ? 'text-green-600' : 'text-red-600'}`}
+                        className={`text-right font-mono tabular-nums ${r.unrealizedPnl >= 0 ? 'text-profit' : 'text-loss'}`}
                       >
                         {r.unrealizedPnl.toFixed(2)}
                       </TableCell>
                       <TableCell
-                        className={`text-right font-mono tabular-nums font-semibold ${r.totalPnl >= 0 ? 'text-green-600' : 'text-red-600'}`}
+                        className={`text-right font-mono tabular-nums font-semibold ${r.totalPnl >= 0 ? 'text-profit' : 'text-loss'}`}
                       >
                         {r.totalPnl.toFixed(2)}
                       </TableCell>
@@ -1799,7 +1846,7 @@ export default function Scalping() {
               {scopedOrders.map((o) => (
                 <TableRow key={o.orderid}>
                   <TableCell className="font-mono text-sm">{o.symbol}</TableCell>
-                  <TableCell className={o.action === 'BUY' ? 'text-green-600' : 'text-red-600'}>
+                  <TableCell className={o.action === 'BUY' ? 'text-buy' : 'text-destructive'}>
                     {o.action}
                   </TableCell>
                   <TableCell className="text-right font-mono tabular-nums">{o.quantity}</TableCell>
@@ -1834,7 +1881,7 @@ export default function Scalping() {
               {scopedTrades.map((t) => (
                 <TableRow key={`${t.orderid}-${t.timestamp}`}>
                   <TableCell className="font-mono text-sm">{t.symbol}</TableCell>
-                  <TableCell className={t.action === 'BUY' ? 'text-green-600' : 'text-red-600'}>
+                  <TableCell className={t.action === 'BUY' ? 'text-buy' : 'text-destructive'}>
                     {t.action}
                   </TableCell>
                   <TableCell className="text-right font-mono tabular-nums">{t.quantity}</TableCell>

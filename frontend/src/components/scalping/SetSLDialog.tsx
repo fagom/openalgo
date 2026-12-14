@@ -2,7 +2,7 @@
  * SetSLDialog — configure a leg's stop-loss and optional auto-trailing.
  * Configure a leg's stop-loss: initial stop-loss + trailing step + enable toggle + target.
  */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -50,21 +50,23 @@ export function SetSLDialog({
   const [trailingStep, setTrailingStep] = useState('')
   const [targetPrice, setTargetPrice] = useState('')
 
-  // Seed fields when the dialog opens.
-  useEffect(() => {
-    if (!open) return
-    if (existing) {
-      setStoploss(String(existing.initialSl))
-      setTrailingEnabled(existing.trailingEnabled)
-      setTrailingStep(existing.trailingStep ? String(existing.trailingStep) : '')
-      setTargetPrice(existing.target ? String(existing.target) : '')
-    } else {
-      setStoploss('')
-      setTrailingEnabled(false)
-      setTrailingStep('')
-      setTargetPrice('')
+  // Seed fields when the dialog opens, and again if the stop it was opened
+  // for changes while it is open. Done during render, against the inputs the
+  // fields were last seeded from, so the dialog never paints one frame of the
+  // previous leg's values the way an effect would.
+  const [seededFrom, setSeededFrom] = useState<{ open: boolean; existing?: SLState }>({
+    open: false,
+    existing,
+  })
+  if (open !== seededFrom.open || existing !== seededFrom.existing) {
+    setSeededFrom({ open, existing })
+    if (open) {
+      setStoploss(existing ? String(existing.initialSl) : '')
+      setTrailingEnabled(existing ? existing.trailingEnabled : false)
+      setTrailingStep(existing?.trailingStep ? String(existing.trailingStep) : '')
+      setTargetPrice(existing?.target ? String(existing.target) : '')
     }
-  }, [open, existing])
+  }
 
   // Currency derivatives (CDS/BCD) display to 4 decimals; everything else to 2.
   const decimals = priceDecimals(leg?.exchange)
@@ -156,7 +158,7 @@ export function SetSLDialog({
           </div>
 
           {quantity <= 0 && (
-            <p className="text-xs text-red-600">
+            <p className="text-xs text-destructive">
               No quantity for this leg yet — open a position (or wait for chain data) before setting
               a stop-loss.
             </p>
@@ -172,7 +174,7 @@ export function SetSLDialog({
               onChange={(e) => setStoploss(e.target.value)}
               placeholder="e.g. 270"
             />
-            {directionError && <p className="text-xs text-red-600">{directionError}</p>}
+            {directionError && <p className="text-xs text-loss">{directionError}</p>}
           </div>
 
           <label className="flex items-center gap-2">
@@ -197,7 +199,7 @@ export function SetSLDialog({
               <p className="text-xs text-muted-foreground">
                 Trailing starts only once price is ≥1 in profit; the stop only moves in your favor.
               </p>
-              {trailingError && <p className="text-xs text-red-600">{trailingError}</p>}
+              {trailingError && <p className="text-xs text-loss">{trailingError}</p>}
             </div>
           )}
 
@@ -211,7 +213,7 @@ export function SetSLDialog({
               onChange={(e) => setTargetPrice(e.target.value)}
               placeholder={side === 'BUY' ? 'above entry' : 'below entry'}
             />
-            {targetError && <p className="text-xs text-red-600">{targetError}</p>}
+            {targetError && <p className="text-xs text-loss">{targetError}</p>}
           </div>
         </div>
 

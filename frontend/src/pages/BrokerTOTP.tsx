@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { readJsonReply } from '@/lib/jsonReply'
 import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
 
@@ -418,13 +419,21 @@ export default function BrokerTOTP() {
         credentials: 'include',
       })
 
-      const data = await response.json()
+      // A sign-in succeeded only when the server says so: a reply can come back
+      // with status 200 and an error in its body, and a failed status is never
+      // a success whatever the body says.
+      const data = await readJsonReply(response)
 
-      if (data.status === 'success' || response.ok) {
+      if (data.status === 'success') {
         login(formData.userid || formData.mobile || '', broker || '')
         // No page reload follows, so load the API key, capabilities and app
         // mode now; without the key every order ticket stays disabled.
-        await syncBrokerSession()
+        if (!(await syncBrokerSession())) {
+          setError(
+            'Signed in, but OpenAlgo could not load the session, so orders stay disabled. Reload the page to finish.'
+          )
+          return
+        }
         showToast.success('Authentication successful')
         navigate('/dashboard')
       } else {
@@ -553,7 +562,7 @@ export default function BrokerTOTP() {
                   to="/broker"
                   className="text-primary hover:underline inline-flex items-center gap-1"
                 >
-                  <ArrowLeft className="h-3 w-3" />
+                  <ArrowLeft className="size-4" />
                   Back to Broker Selection
                 </Link>
                 <a
@@ -563,7 +572,7 @@ export default function BrokerTOTP() {
                   className="text-primary hover:underline inline-flex items-center gap-1"
                 >
                   Documentation
-                  <ExternalLink className="h-3 w-3" />
+                  <ExternalLink className="size-4" />
                 </a>
                 <BrokerAuthSignOut />
               </div>

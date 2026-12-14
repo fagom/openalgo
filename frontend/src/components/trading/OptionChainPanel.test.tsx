@@ -220,6 +220,25 @@ describe('OptionChainPanel', () => {
     expect(screen.getAllByText('-').length).toBeGreaterThan(0)
   })
 
+  it('reads a put-call ratio of 0 when calls have open interest and puts none', async () => {
+    const [, callsOnly] = chain().chain
+    useOptionChainLive.mockReturnValue(live({ data: chain({ chain: [callsOnly] }) }))
+    renderPanel()
+    // A dash here would hide a real ratio: a book of calls with not one put.
+    await waitFor(() =>
+      expect(screen.getByTitle('Across 1 strikes on screen').textContent).toBe('PCR(1)0.00')
+    )
+  })
+
+  it('reads a dash for the put-call ratio when no call has open interest', async () => {
+    const [both] = chain().chain
+    useOptionChainLive.mockReturnValue(live({ data: chain({ chain: [{ ...both, ce: null }] }) }))
+    renderPanel()
+    await waitFor(() =>
+      expect(screen.getByTitle('Across 1 strikes on screen').textContent).toBe('PCR(1)-')
+    )
+  })
+
   it('re-requests the chain when the contract changes', async () => {
     // Dropping a response from a contract the user has already left is the
     // hook's job now, and is covered in hooks/useOptionChainPolling.test.tsx
@@ -247,12 +266,12 @@ describe('OptionChainPanel', () => {
     expect(spot.className).toContain('text-foreground')
   })
 
-  it('colours a rising spot with the theme-aware pair, not a bare green', async () => {
+  it('colours a rising spot with the theme-aware profit token, not a bare green', async () => {
     renderPanel()
     const spot = await screen.findByText('24175.65')
 
-    expect(spot.className).toContain('text-emerald-600')
-    expect(spot.className).toContain('dark:text-emerald-400')
+    expect(spot.className).toContain('text-profit')
+    expect(spot.className).not.toContain('emerald')
   })
 
   it('gives every leg button an accessible name, not just a title', async () => {
@@ -275,8 +294,8 @@ describe('OptionChainPanel', () => {
     await userEvent.click(await screen.findByRole('option', { name: 'OI' }))
 
     await waitFor(() => {
-      expect(container.querySelector('[class*="from-emerald-500"]')).not.toBeNull()
-      expect(container.querySelector('[class*="from-rose-500"]')).not.toBeNull()
+      expect(container.querySelector('[class*="from-success"]')).not.toBeNull()
+      expect(container.querySelector('[class*="from-destructive"]')).not.toBeNull()
     })
   })
 

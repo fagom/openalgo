@@ -1,5 +1,5 @@
 import { Briefcase, FlaskConical } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { Watchlist } from '@/api/strategy-portfolio'
 import { Button } from '@/components/ui/button'
 import {
@@ -37,14 +37,14 @@ const WATCHLIST_OPTIONS: Array<{
     label: 'MyTrades',
     description: 'Live or intended-live positions',
     icon: Briefcase,
-    color: 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/40',
+    color: 'bg-warning/10 text-warning border-warning/40',
   },
   {
     value: 'simulation',
     label: 'Simulation',
     description: 'Paper / what-if scenarios',
     icon: FlaskConical,
-    color: 'bg-violet-500/10 text-violet-700 dark:text-violet-400 border-violet-500/40',
+    color: 'bg-chart-4/10 text-chart-4 border-chart-4/40',
   },
 ]
 
@@ -61,13 +61,22 @@ export function SaveStrategyDialog({
   const [watchlist, setWatchlist] = useState<Watchlist>(defaultWatchlist)
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
+  // Opening the dialog (or new defaults while it is open) starts the form from
+  // the defaults. Done during render rather than in an effect, so the dialog
+  // never shows the previous name for a frame.
+  const [seen, setSeen] = useState({ open, defaultName, defaultWatchlist })
+  if (
+    seen.open !== open ||
+    seen.defaultName !== defaultName ||
+    seen.defaultWatchlist !== defaultWatchlist
+  ) {
+    setSeen({ open, defaultName, defaultWatchlist })
     if (open) {
       setName(defaultName)
       setWatchlist(defaultWatchlist)
       setError(null)
     }
-  }, [open, defaultName, defaultWatchlist])
+  }
 
   const submit = async () => {
     const trimmed = name.trim()
@@ -140,7 +149,7 @@ export function SaveStrategyDialog({
           </div>
 
           {error && (
-            <p className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-400">
+            <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
               {error}
             </p>
           )}

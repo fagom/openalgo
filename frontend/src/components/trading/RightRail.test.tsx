@@ -9,15 +9,15 @@ function rail(active: PanelId | null = null) {
 }
 
 describe('RightRail', () => {
-  it('opens the assistant panel', async () => {
+  it('opens the agent panel', async () => {
     const onSelect = rail()
-    await userEvent.click(screen.getByRole('button', { name: 'Assistant' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Agent' }))
     expect(onSelect).toHaveBeenCalledWith('agent')
   })
 
-  it('closes the assistant panel from the button that opened it', async () => {
+  it('closes the agent panel from the button that opened it', async () => {
     const onSelect = rail('agent')
-    const button = screen.getByRole('button', { name: 'Assistant' })
+    const button = screen.getByRole('button', { name: 'Agent' })
     expect(button).toHaveAttribute('aria-expanded', 'true')
     // The rail is the only way back to a full-width chart, so the button that
     // opened a panel has to put it away.
@@ -36,7 +36,7 @@ describe('RightRail', () => {
   it('opens Objects from a glyph, not a word down the rail', async () => {
     const onSelect = rail()
     const button = screen.getByRole('button', { name: 'Objects' })
-    // The rail is glyphs in identical 32px boxes. Spelling this one out made
+    // The rail is glyphs in identical 36px boxes. Spelling this one out made
     // its button twice the height of the three beside it, so the name reaches
     // a reader through the button and the hover tip instead of the rail.
     expect(button.textContent).toBe('')

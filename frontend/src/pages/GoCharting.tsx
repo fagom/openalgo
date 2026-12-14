@@ -69,10 +69,14 @@ export default function GoCharting() {
   const inputWrapperRef = useRef<HTMLDivElement>(null)
 
   // Fetch host configuration and API key on mount
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount with no dependencies, so no reply can race another, and a reply after unmount only sets state React ignores
   useEffect(() => {
     const fetchHostConfig = async () => {
       try {
         const response = await fetch('/api/config/host', { credentials: 'include' })
+        // A failed reply carries no host, and the webhook address would be
+        // built from it: fall back to this page's own origin instead.
+        if (!response.ok) throw new Error('Host configuration unavailable')
         const data = await response.json()
         setHostConfig(data)
       } catch (_error) {
@@ -121,6 +125,9 @@ export default function GoCharting() {
         const response = await fetch(`/search/api/search?${params}`, {
           credentials: 'include',
         })
+        // A failed search is not an empty one: drop the list rather than
+        // showing it as no matches.
+        if (!response.ok) throw new Error('Search unavailable')
         const data = await response.json()
         setSearchResults((data.results || []).slice(0, 10))
         setShowResults(true)
@@ -141,6 +148,7 @@ export default function GoCharting() {
       }
     }, 300)
     return () => clearTimeout(timer)
+    // react-doctor-disable-next-line react-doctor/prefer-use-effect-event -- performSearch changes only with the exchange, and picking another exchange must search the typed symbol again
   }, [symbol, performSearch])
 
   // Click-outside handler
@@ -160,27 +168,30 @@ export default function GoCharting() {
     setShowResults(false)
   }
 
-  const generateJson = useCallback((showError = true) => {
-    if (!symbol || !exchange) {
-      if (showError) {
-        showToast.error('Please select a symbol and exchange', 'system')
+  const generateJson = useCallback(
+    (showError = true) => {
+      if (!symbol || !exchange) {
+        if (showError) {
+          showToast.error('Please select a symbol and exchange', 'system')
+        }
+        return
       }
-      return
-    }
 
-    const json = {
-      apikey: apiKey || 'YOUR_API_KEY',
-      strategy: 'GoCharting Alert',
-      symbol: symbol,
-      exchange: exchange,
-      action: action,
-      product: product,
-      pricetype: 'MARKET',
-      quantity: quantity,
-    }
+      const json = {
+        apikey: apiKey || 'YOUR_API_KEY',
+        strategy: 'GoCharting Alert',
+        symbol: symbol,
+        exchange: exchange,
+        action: action,
+        product: product,
+        pricetype: 'MARKET',
+        quantity: quantity,
+      }
 
-    setGeneratedJson(JSON.stringify(json, null, 2))
-  }, [symbol, exchange, apiKey, action, product, quantity])
+      setGeneratedJson(JSON.stringify(json, null, 2))
+    },
+    [symbol, exchange, apiKey, action, product, quantity]
+  )
 
   // Auto-generate JSON when values change
   useEffect(() => {
@@ -276,9 +287,9 @@ export default function GoCharting() {
                   {/* Autocomplete Results */}
                   {showResults && searchResults.length > 0 && (
                     <div className="absolute z-50 w-full mt-1 bg-background border rounded-lg shadow-lg max-h-64 overflow-y-auto">
-                      {searchResults.map((result, index) => (
+                      {searchResults.map((result) => (
                         <div
-                          key={index}
+                          key={`${result.exchange}:${result.symbol}`}
                           className="p-3 border-b last:border-b-0 hover:bg-muted cursor-pointer"
                           onClick={() => handleResultClick(result)}
                         >
@@ -416,8 +427,8 @@ export default function GoCharting() {
               </p>
 
               {/* Premium Notice */}
-              <Alert className="bg-blue-500/10 border-blue-500">
-                <Info className="h-4 w-4 text-blue-500" />
+              <Alert className="bg-primary/10 border-primary/60">
+                <Info className="h-4 w-4 text-primary" />
                 <AlertDescription className="ml-2 text-sm">
                   <strong>Premium Required:</strong> Webhook alerts require GoCharting Premium Plan.
                 </AlertDescription>

@@ -114,16 +114,16 @@ export default function MarketTimingsPage() {
 
   const getExchangeColor = (exchange: string) => {
     const colors: Record<string, string> = {
-      NSE: 'bg-blue-500',
-      BSE: 'bg-red-500',
-      NFO: 'bg-green-500',
-      BFO: 'bg-yellow-500',
-      MCX: 'bg-purple-500',
-      NCO: 'bg-emerald-500',
-      CDS: 'bg-orange-500',
-      BCD: 'bg-pink-500',
+      NSE: 'bg-primary',
+      BSE: 'bg-loss',
+      NFO: 'bg-success',
+      BFO: 'bg-warning',
+      MCX: 'bg-chart-4',
+      NCO: 'bg-success',
+      CDS: 'bg-warning',
+      BCD: 'bg-primary',
     }
-    return colors[exchange] || 'bg-gray-500'
+    return colors[exchange] || 'bg-muted-foreground'
   }
 
   if (isLoading) {
@@ -349,14 +349,15 @@ export default function MarketTimingsPage() {
               <ul className="list-disc list-inside space-y-1">
                 <li>Pre-open session: 09:00 - 09:15</li>
                 <li>Normal market: 09:15 - 15:30</li>
-                <li>Post-close session: 15:40 - 16:00</li>
+                <li>Closing auction for stocks with derivatives: 15:30 - 15:45</li>
+                <li>Post-close session: 15:50 - 16:00</li>
               </ul>
             </div>
             <div>
               <h4 className="font-semibold text-foreground mb-2">F&O Markets (NFO, BFO)</h4>
               <ul className="list-disc list-inside space-y-1">
-                <li>Normal market: 09:15 - 15:30</li>
-                <li>Same timings as equity markets</li>
+                <li>Normal market: 09:15 - 15:45</li>
+                <li>Index futures and options stop at 15:30 on their expiry day</li>
               </ul>
             </div>
             <div>

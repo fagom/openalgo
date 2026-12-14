@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { webClient } from '@/api/client'
 import { useSocketContext } from '@/components/socket/SocketProvider'
@@ -223,6 +223,9 @@ export default function ActionCenterPage() {
   // Realtime order updates, on the app-wide connection SocketProvider owns.
   // This page used to open a second connection of its own, which the server had
   // to keep waiting alongside the first for as long as the page was open.
+  // The handlers refresh with the current filter without being attached again
+  // each time the filter changes.
+  const refreshOnEvent = useEffectEvent(fetchData)
   useEffect(() => {
     if (!socket) return
 
@@ -241,13 +244,13 @@ export default function ActionCenterPage() {
       })
 
       // Refresh data to show new order (always do this regardless of toast settings)
-      fetchData()
+      refreshOnEvent()
     }
 
     // Listen for order updates (approved, rejected, deleted)
     const onUpdated = () => {
       // Refresh data
-      fetchData()
+      refreshOnEvent()
     }
 
     socket.on('pending_order_created', onCreated)
@@ -259,7 +262,7 @@ export default function ActionCenterPage() {
       socket.off('pending_order_created', onCreated)
       socket.off('pending_order_updated', onUpdated)
     }
-  }, [socket, fetchData])
+  }, [socket])
 
   // The connection this page used to own never stopped trying to reconnect, so
   // a trader waiting here for orders to approve got them again after a server
@@ -471,7 +474,7 @@ export default function ActionCenterPage() {
           {activeFilter === 'pending' && stats.total_pending > 0 && (
             <Button
               variant="default"
-              className="bg-green-500 hover:bg-green-600"
+              className="bg-profit hover:bg-profit/90"
               onClick={handleApproveAll}
               disabled={isApprovingAll}
             >
@@ -510,7 +513,7 @@ export default function ActionCenterPage() {
           <TabsTrigger value="approved">
             Approved
             {stats.total_approved > 0 && (
-              <Badge variant="secondary" className="ml-2 bg-green-500">
+              <Badge variant="secondary" className="ml-2 bg-profit">
                 {stats.total_approved}
               </Badge>
             )}
@@ -531,31 +534,31 @@ export default function ActionCenterPage() {
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
         <Card>
           <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold text-yellow-500">{stats.total_pending}</p>
+            <p className="text-2xl font-bold text-warning">{stats.total_pending}</p>
             <p className="text-sm text-muted-foreground">Pending Approval</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold text-green-500">{stats.total_buy_orders}</p>
+            <p className="text-2xl font-bold text-success">{stats.total_buy_orders}</p>
             <p className="text-sm text-muted-foreground">Buy Orders</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold text-red-500">{stats.total_sell_orders}</p>
+            <p className="text-2xl font-bold text-destructive">{stats.total_sell_orders}</p>
             <p className="text-sm text-muted-foreground">Sell Orders</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold text-green-500">{stats.total_approved}</p>
+            <p className="text-2xl font-bold text-success">{stats.total_approved}</p>
             <p className="text-sm text-muted-foreground">Approved</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold text-red-500">{stats.total_rejected}</p>
+            <p className="text-2xl font-bold text-destructive">{stats.total_rejected}</p>
             <p className="text-sm text-muted-foreground">Rejected</p>
           </CardContent>
         </Card>
@@ -618,16 +621,16 @@ export default function ActionCenterPage() {
                           <Badge
                             className={`gap-1 ${
                               order.action === 'BUY'
-                                ? 'bg-green-500 hover:bg-green-600'
+                                ? 'bg-buy hover:bg-buy/90'
                                 : order.action === 'SELL'
-                                  ? 'bg-red-500 hover:bg-red-600'
+                                  ? 'bg-sell hover:bg-sell/90'
                                   : 'bg-muted text-muted-foreground hover:bg-muted'
                             }`}
                           >
                             {order.action === 'BUY' ? (
-                              <ArrowUp className="h-3 w-3" />
+                              <ArrowUp className="size-4" />
                             ) : order.action === 'SELL' ? (
-                              <ArrowDown className="h-3 w-3" />
+                              <ArrowDown className="size-4" />
                             ) : null}
                             {order.action}
                           </Badge>
@@ -687,7 +690,7 @@ export default function ActionCenterPage() {
                               <>
                                 <Button
                                   size="sm"
-                                  className="bg-green-500 hover:bg-green-600 h-8"
+                                  className="bg-success hover:bg-success/90 h-8"
                                   onClick={() => handleApprove(order.id)}
                                   disabled={isApproving === order.id}
                                 >
@@ -767,6 +770,7 @@ export default function ActionCenterPage() {
                                       {Array.isArray(order.raw_order_data.orders) &&
                                         order.raw_order_data.orders.map(
                                           (basketOrder: Record<string, unknown>, idx: number) => (
+                                            // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the basket's orders are shown in their stored order and labelled by position (Order 1, 2, ...), never reordered or edited here
                                             <Card key={idx}>
                                               <CardContent className="p-3">
                                                 <div className="flex items-center gap-2 mb-2">
@@ -777,8 +781,8 @@ export default function ActionCenterPage() {
                                                   <Badge
                                                     className={
                                                       basketOrder.action === 'BUY'
-                                                        ? 'bg-green-500'
-                                                        : 'bg-red-500'
+                                                        ? 'bg-buy'
+                                                        : 'bg-destructive'
                                                     }
                                                   >
                                                     {String(basketOrder.action || '')}

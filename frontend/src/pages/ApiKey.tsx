@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
+import { fetchCSRFToken } from '@/api/client'
 import { type DeviceRow, devicesApi, TRADING_SCOPE } from '@/api/devices'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
@@ -29,19 +30,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { quotedName } from '@/lib/deviceText'
-import { useAuthStore } from '@/stores/authStore'
+import { readJsonReply } from '@/lib/jsonReply'
 import { showToast } from '@/utils/toast'
 
-async function fetchCSRFToken(): Promise<string> {
-  const response = await fetch('/auth/csrf-token', {
-    credentials: 'include',
-  })
-  const data = await response.json()
-  return data.csrf_token
-}
-
 export default function ApiKey() {
-  const { user } = useAuthStore()
   const [apiKey, setApiKey] = useState<string | null>(null)
   const [hasApiKey, setHasApiKey] = useState(false)
   const [showApiKey, setShowApiKey] = useState(false)
@@ -58,7 +50,7 @@ export default function ApiKey() {
   const [orderMode, setOrderMode] = useState<'auto' | 'semi_auto'>('auto')
   const [isTogglingMode, setIsTogglingMode] = useState(false)
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time API key load on mount; fetchApiKeyData has no reactive inputs
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time API key load on mount; fetchApiKeyData has no reactive inputs // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount with no inputs, so no reply can be superseded, and a reply after unmount only sets state React ignores
   useEffect(() => {
     fetchApiKeyData()
   }, [])
@@ -145,14 +137,14 @@ export default function ApiKey() {
           'Content-Type': 'application/json',
           'X-CSRFToken': csrfToken,
         },
-        body: JSON.stringify({
-          user_id: user?.username,
-        }),
+        body: JSON.stringify({}),
       })
 
-      const data = await response.json()
+      // A refused request is marked status 'error', so it can never be taken
+      // for a new key even if its body carried one.
+      const data = await readJsonReply(response)
 
-      if (data.api_key) {
+      if (data.status !== 'error' && data.api_key) {
         setApiKey(data.api_key)
         setHasApiKey(true)
         setShowApiKey(true)
@@ -182,15 +174,12 @@ export default function ApiKey() {
           'Content-Type': 'application/json',
           'X-CSRFToken': csrfToken,
         },
-        body: JSON.stringify({
-          user_id: user?.username,
-          mode: newMode,
-        }),
+        body: JSON.stringify({ mode: newMode }),
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
-      if (data.mode) {
+      if (data.status !== 'error' && data.mode) {
         setOrderMode(data.mode)
         showToast.success(
           `Order mode updated to ${data.mode === 'semi_auto' ? 'Semi-Auto' : 'Auto'}`,
@@ -286,7 +275,7 @@ export default function ApiKey() {
                 <div className="flex items-center gap-4 p-4 bg-muted rounded-lg">
                   <Button
                     variant={orderMode === 'auto' ? 'default' : 'outline'}
-                    className={`flex-1 ${orderMode === 'auto' ? 'bg-green-600 hover:bg-green-700' : ''}`}
+                    className={`flex-1 ${orderMode === 'auto' ? 'bg-success hover:bg-success/90' : ''}`}
                     onClick={() => orderMode !== 'auto' && handleToggleOrderMode()}
                     disabled={isTogglingMode}
                   >
@@ -296,7 +285,7 @@ export default function ApiKey() {
 
                   <Button
                     variant={orderMode === 'semi_auto' ? 'default' : 'outline'}
-                    className={`flex-1 ${orderMode === 'semi_auto' ? 'bg-yellow-600 hover:bg-yellow-700' : ''}`}
+                    className={`flex-1 ${orderMode === 'semi_auto' ? 'bg-warning hover:bg-warning/90' : ''}`}
                     onClick={() => orderMode !== 'semi_auto' && handleToggleOrderMode()}
                     disabled={isTogglingMode}
                   >
@@ -314,8 +303,8 @@ export default function ApiKey() {
                   variant={orderMode === 'semi_auto' ? 'default' : 'default'}
                   className={
                     orderMode === 'semi_auto'
-                      ? 'border-yellow-500 bg-yellow-500/10'
-                      : 'border-green-500 bg-green-500/10'
+                      ? 'border-warning/60 bg-warning/10'
+                      : 'border-success/60 bg-success/10'
                   }
                 >
                   <Info className="h-4 w-4" />
@@ -348,7 +337,7 @@ export default function ApiKey() {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-yellow-500 to-amber-600 flex items-center justify-center">
+              <div className="w-8 h-8 rounded-lg bg-warning flex items-center justify-center">
                 <Zap className="h-4 w-4 text-white" />
               </div>
               API Playground
@@ -363,15 +352,15 @@ export default function ApiKey() {
               <h3 className="font-semibold mb-3">Features</h3>
               <ul className="text-sm text-muted-foreground space-y-2">
                 <li className="flex items-start gap-2">
-                  <Check className="h-4 w-4 text-green-500 mt-0.5 shrink-0" />
+                  <Check className="h-4 w-4 text-success mt-0.5 shrink-0" />
                   Send GET/POST requests to any endpoint
                 </li>
                 <li className="flex items-start gap-2">
-                  <Check className="h-4 w-4 text-green-500 mt-0.5 shrink-0" />
+                  <Check className="h-4 w-4 text-success mt-0.5 shrink-0" />
                   Syntax highlighted JSON responses
                 </li>
                 <li className="flex items-start gap-2">
-                  <Check className="h-4 w-4 text-green-500 mt-0.5 shrink-0" />
+                  <Check className="h-4 w-4 text-success mt-0.5 shrink-0" />
                   Copy response or cURL command
                 </li>
               </ul>

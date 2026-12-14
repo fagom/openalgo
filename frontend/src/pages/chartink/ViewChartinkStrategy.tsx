@@ -69,10 +69,14 @@ export default function ViewChartinkStrategy() {
   }
 
   // Fetch host configuration on mount
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount with no dependencies, so no reply can race another, and a reply after unmount only sets state React ignores
   useEffect(() => {
     const fetchHostConfig = async () => {
       try {
         const response = await fetch('/api/config/host', { credentials: 'include' })
+        // A failed reply carries no host, and the webhook address would be
+        // built from it: fall back to this page's own origin instead.
+        if (!response.ok) throw new Error('Host configuration unavailable')
         const data = await response.json()
         setHostConfig(data)
       } catch (_error) {
@@ -299,7 +303,7 @@ export default function ViewChartinkStrategy() {
                   aria-label={copiedField === 'url' ? 'Webhook URL copied' : 'Copy webhook URL'}
                 >
                   {copiedField === 'url' ? (
-                    <Check className="h-4 w-4 text-green-500" />
+                    <Check className="h-4 w-4 text-success" />
                   ) : (
                     <Copy className="h-4 w-4" />
                   )}
@@ -394,7 +398,7 @@ export default function ViewChartinkStrategy() {
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="text-red-500 hover:text-red-600 hover:bg-red-50"
+                        className="text-destructive hover:text-destructive hover:bg-destructive/10"
                         onClick={() => handleDeleteMapping(mapping.id)}
                         aria-label="Delete symbol mapping"
                       >

@@ -5,15 +5,16 @@
  * simulation, so re-fetching per tab would risk two tabs disagreeing about
  * the same portfolio.
  */
+
+import { useQuery } from '@tanstack/react-query'
 import { useId, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { useQuery } from '@tanstack/react-query'
 import {
+  downloadTearsheet,
+  listBenchmarks,
   type PortfolioHolding,
   type PriceSource,
   type RebalanceRule,
-  downloadTearsheet,
-  listBenchmarks,
   runPortfolioBacktest,
 } from '@/api/portfolio'
 import { ChargeControls } from '@/components/portfolio/ChargeControls'
@@ -29,10 +30,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { buildPortfolioRequest, type ChargeState, DEFAULT_CHARGES } from '@/lib/portfolioRequest'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { usePortfolioBacktestStore } from '@/stores/portfolioBacktestStore'
-import { cn } from '@/lib/utils'
-import { DEFAULT_CHARGES, buildPortfolioRequest, type ChargeState } from '@/lib/portfolioRequest'
 
 const REBALANCE: { value: RebalanceRule; label: string; note: string }[] = [
   { value: 'never', label: 'Never', note: 'Buy & Hold' },
@@ -47,6 +48,17 @@ function todayISO(offsetYears = 0): string {
   return d.toISOString().slice(0, 10)
 }
 
+/**
+ * A holding as the form keeps it: the holding plus an id for its row. Rows can
+ * be removed from the middle, and each holds its own search box and picker
+ * state, so a row keyed by its position would hand that state to the row
+ * below it. The id never reaches the request (see `buildRequest`).
+ */
+type HoldingRow = PortfolioHolding & { rowId: number }
+
+let holdingRowSeq = 0
+const nextHoldingRowId = () => ++holdingRowSeq
+
 export default function PortfolioBacktester() {
   const navigate = useNavigate()
   const { apiKey } = useAuthStore()
@@ -56,9 +68,9 @@ export default function PortfolioBacktester() {
   const sourceId = useId()
   const riskFreeId = useId()
 
-  const [holdings, setHoldings] = useState<PortfolioHolding[]>([
-    { symbol: 'NIFTYBEES', exchange: 'NSE', weight: 60 },
-    { symbol: 'GOLDBEES', exchange: 'NSE', weight: 40 },
+  const [holdings, setHoldings] = useState<HoldingRow[]>(() => [
+    { rowId: nextHoldingRowId(), symbol: 'NIFTYBEES', exchange: 'NSE', weight: 60 },
+    { rowId: nextHoldingRowId(), symbol: 'GOLDBEES', exchange: 'NSE', weight: 40 },
   ])
   const [benchmark, setBenchmark] = useState('NIFTY')
   const [rebalance, setRebalance] = useState<RebalanceRule>('never')
@@ -96,20 +108,13 @@ export default function PortfolioBacktester() {
     setHoldings((prev) => {
       const newWeight = Math.max(0, Math.min(100, Number.isFinite(raw) ? raw : 0))
       const remaining = 100 - newWeight
-      const othersSum = prev.reduce(
-        (s, h, n) => (n === i ? s : s + (Number(h.weight) || 0)),
-        0
-      )
+      const othersSum = prev.reduce((s, h, n) => (n === i ? s : s + (Number(h.weight) || 0)), 0)
       const otherCount = prev.length - 1
       return prev.map((h, n) => {
         if (n === i) return { ...h, weight: newWeight }
         const w = Number(h.weight) || 0
         const scaled =
-          othersSum > 0
-            ? (w * remaining) / othersSum
-            : otherCount > 0
-              ? remaining / otherCount
-              : 0
+          othersSum > 0 ? (w * remaining) / othersSum : otherCount > 0 ? remaining / otherCount : 0
         return { ...h, weight: Number(scaled.toFixed(2)) }
       })
     })
@@ -129,7 +134,10 @@ export default function PortfolioBacktester() {
             ? Number(((Number(h.weight) || 0) * (remaining / existingSum)).toFixed(2))
             : Number((remaining / prev.length).toFixed(2)),
       }))
-      return [...scaled, { symbol: '', exchange: 'NSE', weight: newWeight }]
+      return [
+        ...scaled,
+        { rowId: nextHoldingRowId(), symbol: '', exchange: 'NSE', weight: newWeight },
+      ]
     })
 
   const distributeEqually = () =>
@@ -140,7 +148,7 @@ export default function PortfolioBacktester() {
   const buildRequest = () =>
     buildPortfolioRequest({
       apiKey: apiKey ?? '',
-      holdings,
+      holdings: holdings.map(({ rowId: _rowId, ...holding }) => holding),
       startDate,
       endDate,
       benchmark: benchmark === 'none' ? null : benchmark,
@@ -197,8 +205,8 @@ export default function PortfolioBacktester() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Portfolio Backtester</h1>
         <p className="text-sm text-muted-foreground">
-          Build a portfolio, set weights, pick a benchmark, and see how it would have
-          performed. Costs and rebalancing are modelled, not assumed away.
+          Build a portfolio, set weights, pick a benchmark, and see how it would have performed.
+          Costs and rebalancing are modelled, not assumed away.
         </p>
       </div>
 
@@ -226,8 +234,8 @@ export default function PortfolioBacktester() {
               </SelectContent>
             </Select>
             <p className="text-xs text-muted-foreground">
-              Indices only, from your broker's instrument master -- alpha and
-              beta against a single stock would not mean anything.
+              Indices only, from your broker's instrument master -- alpha and beta against a single
+              stock would not mean anything.
             </p>
           </CardContent>
         </Card>
@@ -237,10 +245,7 @@ export default function PortfolioBacktester() {
             <CardTitle className="text-sm">Rebalancing</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2">
-            <Select
-              value={rebalance}
-              onValueChange={(v) => setRebalance(v as RebalanceRule)}
-            >
+            <Select value={rebalance} onValueChange={(v) => setRebalance(v as RebalanceRule)}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
@@ -295,9 +300,7 @@ export default function PortfolioBacktester() {
           <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
             <div>
               <CardTitle className="text-base">Portfolio Holdings</CardTitle>
-              <p className="text-sm text-muted-foreground">
-                NSE and BSE cash equity and ETFs.
-              </p>
+              <p className="text-sm text-muted-foreground">NSE and BSE cash equity and ETFs.</p>
             </div>
             <div className="flex gap-2">
               <Button variant="outline" size="sm" onClick={addHolding}>
@@ -310,17 +313,14 @@ export default function PortfolioBacktester() {
           </CardHeader>
           <CardContent className="space-y-2">
             {holdings.map((h, i) => (
-              <div key={`row-${i}-${h.symbol}`} className="flex items-center gap-2">
+              <div key={h.rowId} className="flex items-center gap-2">
                 <SymbolSearchInput
                   className="w-56"
                   value={h.symbol}
                   exchange={h.exchange as 'NSE' | 'BSE'}
                   onSelect={(sym) => setHolding(i, { symbol: sym })}
                 />
-                <Select
-                  value={h.exchange}
-                  onValueChange={(v) => setHolding(i, { exchange: v })}
-                >
+                <Select value={h.exchange} onValueChange={(v) => setHolding(i, { exchange: v })}>
                   <SelectTrigger className="w-20">
                     <SelectValue />
                   </SelectTrigger>
@@ -379,9 +379,7 @@ export default function PortfolioBacktester() {
                 <span
                   className={cn(
                     'text-sm tabular-nums',
-                    Math.abs(totalWeight - 100) < 0.01
-                      ? 'text-emerald-500'
-                      : 'text-muted-foreground'
+                    Math.abs(totalWeight - 100) < 0.01 ? 'text-profit' : 'text-muted-foreground'
                   )}
                 >
                   Total {totalWeight.toFixed(1)}%
@@ -415,8 +413,8 @@ export default function PortfolioBacktester() {
       </div>
 
       {error && (
-        <Card className="border-rose-500/40">
-          <CardContent className="p-4 text-sm text-rose-500">{error}</CardContent>
+        <Card className="border-destructive/40">
+          <CardContent className="p-4 text-sm text-destructive">{error}</CardContent>
         </Card>
       )}
     </div>

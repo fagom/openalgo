@@ -10,7 +10,7 @@ import {
   ScrollText,
   Trash2,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { pythonStrategyApi } from '@/api/python-strategy'
 import { Badge } from '@/components/ui/badge'
@@ -66,22 +66,34 @@ export default function PythonStrategyLogs() {
     }
   }
 
+  // Only the newest read may fill the viewer: a slow read of the log open
+  // before, or an auto-refresh overtaken by a switch, would otherwise show that
+  // log's lines under the one now selected.
+  const contentRequest = useRef(0)
+  // The newest read that raised the loading flag. Only it lowers the flag, so
+  // an earlier read finishing first cannot drop the spinner over a newer one,
+  // and an auto-refresh (which never raises it) cannot leave it up.
+  const loadingRequest = useRef(0)
   const fetchLogContent = async (logName: string, showLoading = true) => {
     if (!strategyId) return
+    const request = ++contentRequest.current
     try {
       // Only show loading state for initial load, not auto-refresh
       if (showLoading) {
+        loadingRequest.current = request
         setLoadingContent(true)
       }
       const content = await pythonStrategyApi.getLogContent(strategyId, logName)
+      if (request !== contentRequest.current) return
       setLogContent(content)
     } catch (_error) {
       // Only show toast for manual fetch, not auto-refresh
-      if (showLoading) {
+      if (showLoading && request === contentRequest.current) {
         showToast.error('Failed to load log content', 'pythonStrategy')
       }
     } finally {
-      if (showLoading) {
+      if (showLoading && request === loadingRequest.current) {
+        // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- this is the finally; the condition limits it to the newest read that raised the flag, and an auto-refresh never raises it
         setLoadingContent(false)
       }
     }
@@ -90,13 +102,15 @@ export default function PythonStrategyLogs() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: one-time initial load on mount; fetchData is recreated every render and must not retrigger this effect
   useEffect(() => {
     fetchData()
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- a one-time load on mount; fetchData is rebuilt every render and must not run it again
   }, [])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-fetch only when the selected log changes; fetchLogContent is recreated every render and adding it would refetch on every render
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-fetch only when the selected log changes; fetchLogContent is recreated every render and adding it would refetch on every render // react-doctor-disable-next-line react-doctor/no-set-state-after-await-in-effect -- fetchLogContent applies a reply only for the newest read (contentRequest) and lowers the loading flag only for the newest read that raised it (loadingRequest)
   useEffect(() => {
     if (selectedLog) {
       fetchLogContent(selectedLog)
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- reads again only when the selected log changes; fetchLogContent is rebuilt every render, and its newest-request guard drops a reply for a log no longer selected
   }, [selectedLog])
 
   // Auto-refresh if strategy is running and auto-refresh is enabled
@@ -109,6 +123,7 @@ export default function PythonStrategyLogs() {
       }, 3000)
       return () => clearInterval(interval)
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- the interval restarts only on status, selection or auto-refresh changes; fetchLogContent is rebuilt every render and would recreate the 3s interval each time
   }, [strategy?.status, selectedLog, autoRefresh])
 
   const handleClearLogs = async () => {
@@ -268,7 +283,7 @@ export default function PythonStrategyLogs() {
                     >
                       <div className="font-medium text-sm truncate">{formatLogName(log.name)}</div>
                       <div className="flex items-center gap-2 mt-1 text-xs opacity-80">
-                        <Clock className="h-3 w-3" />
+                        <Clock className="size-4" />
                         {new Date(log.last_modified).toLocaleString('en-IN', {
                           day: '2-digit',
                           month: 'short',
@@ -277,7 +292,7 @@ export default function PythonStrategyLogs() {
                         })}
                       </div>
                       <div className="flex items-center gap-2 mt-1 text-xs opacity-80">
-                        <HardDrive className="h-3 w-3" />
+                        <HardDrive className="size-4" />
                         {log.size_kb.toFixed(2)} KB
                       </div>
                     </button>
@@ -305,7 +320,7 @@ export default function PythonStrategyLogs() {
                       onClick={handleCopyLog}
                       title="Copy log content"
                     >
-                      <Copy className="h-3.5 w-3.5 mr-1.5" />
+                      <Copy className="size-4 mr-1.5" />
                       Copy
                     </Button>
                     <Button
@@ -314,13 +329,13 @@ export default function PythonStrategyLogs() {
                       onClick={handleDownloadLog}
                       title="Download log file"
                     >
-                      <Download className="h-3.5 w-3.5 mr-1.5" />
+                      <Download className="size-4 mr-1.5" />
                       Download
                     </Button>
                   </>
                 )}
                 {strategy.status === 'running' && (
-                  <Badge className="bg-green-500 animate-pulse">Live</Badge>
+                  <Badge className="bg-success animate-pulse">Live</Badge>
                 )}
               </span>
             </CardTitle>

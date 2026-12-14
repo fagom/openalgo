@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Download, Search, Trash2 } from 'lucide-react'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -54,15 +54,15 @@ function tokenizeJson(json: string): SyntaxToken[] {
 function getTokenClassName(type: SyntaxToken['type']): string {
   switch (type) {
     case 'key':
-      return 'text-sky-400'
+      return 'text-info'
     case 'string':
-      return 'text-emerald-400'
+      return 'text-profit'
     case 'number':
-      return 'text-orange-400'
+      return 'text-warning'
     case 'boolean':
-      return 'text-purple-400'
+      return 'text-chart-4'
     case 'null':
-      return 'text-red-400'
+      return 'text-loss'
     default:
       return ''
   }
@@ -86,11 +86,6 @@ interface MessageLogProps {
 export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
   const [searchQuery, setSearchQuery] = useState('')
   const [expandedMessages, setExpandedMessages] = useState<Set<string>>(new Set())
-  const scrollRef = useRef<HTMLDivElement>(null)
-
-  // Auto-scroll to top when new messages arrive
-  const prevMessagesLengthRef = useRef(messages.length)
-
   // Filter messages by search query
   const filteredMessages = useMemo(() => {
     if (!searchQuery.trim()) return messages
@@ -101,15 +96,6 @@ export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
       return jsonStr.includes(query)
     })
   }, [messages, searchQuery])
-
-  // Auto-scroll to top when new messages are added
-  if (messages.length !== prevMessagesLengthRef.current && scrollRef.current) {
-    prevMessagesLengthRef.current = messages.length
-    // Scroll to top to show newest messages
-    if (scrollRef.current.scrollTop === 0) {
-      scrollRef.current.scrollTop = 0
-    }
-  }
 
   const toggleExpanded = useCallback((id: string) => {
     setExpandedMessages((prev) => {
@@ -129,7 +115,7 @@ export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
         return (
           <Badge
             variant="outline"
-            className="bg-sky-500/20 text-sky-400 border-sky-500/30 text-[10px] px-1.5 h-5"
+            className="bg-info/20 text-info border-info/30 text-[10px] px-1.5 h-5"
           >
             SENT
           </Badge>
@@ -138,7 +124,7 @@ export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
         return (
           <Badge
             variant="outline"
-            className="bg-emerald-500/20 text-emerald-400 border-emerald-500/30 text-[10px] px-1.5 h-5"
+            className="bg-profit/20 text-profit border-profit/30 text-[10px] px-1.5 h-5"
           >
             RECEIVED
           </Badge>
@@ -147,7 +133,7 @@ export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
         return (
           <Badge
             variant="outline"
-            className="bg-red-500/20 text-red-400 border-red-500/30 text-[10px] px-1.5 h-5"
+            className="bg-loss/20 text-loss border-loss/30 text-[10px] px-1.5 h-5"
           >
             ERROR
           </Badge>
@@ -156,7 +142,7 @@ export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
         return (
           <Badge
             variant="outline"
-            className="bg-purple-500/20 text-purple-400 border-purple-500/30 text-[10px] px-1.5 h-5"
+            className="bg-chart-4/20 text-chart-4 border-chart-4/30 text-[10px] px-1.5 h-5"
           >
             SYSTEM
           </Badge>
@@ -203,9 +189,9 @@ export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
             onClick={() => toggleExpanded(msg.id)}
           >
             {isExpanded ? (
-              <ChevronDown className="h-3 w-3 text-muted-foreground" />
+              <ChevronDown className="size-4 text-muted-foreground" />
             ) : (
-              <ChevronRight className="h-3 w-3 text-muted-foreground" />
+              <ChevronRight className="size-4 text-muted-foreground" />
             )}
           </button>
         )}
@@ -233,7 +219,7 @@ export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
             title="Clear messages"
             aria-label="Clear messages"
           >
-            <Trash2 className="h-3 w-3" />
+            <Trash2 className="size-4" />
           </Button>
           <Button
             variant="ghost"
@@ -244,7 +230,7 @@ export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
             title="Export messages"
             aria-label="Export messages"
           >
-            <Download className="h-3 w-3" />
+            <Download className="size-4" />
           </Button>
         </div>
       </div>
@@ -252,7 +238,7 @@ export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
       {/* Search */}
       <div className="p-2 border-b border-border bg-card/30">
         <div className="relative">
-          <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Search className="size-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input
             placeholder="Filter messages..."
             value={searchQuery}
@@ -264,7 +250,7 @@ export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
 
       {/* Messages list */}
       <ScrollArea className="flex-1">
-        <div ref={scrollRef} className="p-2 space-y-1.5">
+        <div className="p-2 space-y-1.5">
           {filteredMessages.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-center">
               <div className="text-muted-foreground/30 text-4xl mb-3">⋄</div>

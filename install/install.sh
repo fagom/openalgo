@@ -30,6 +30,12 @@ mkdir -p "$LOGS_DIR"
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 LOG_FILE="$LOGS_DIR/install_${TIMESTAMP}.log"
 
+# Repository and branch to deploy. Defaults to the fagom fork's `local`
+# branch; override either at run time, e.g.
+#   OPENALGO_BRANCH=main ./install.sh
+OPENALGO_REPO="${OPENALGO_REPO:-https://github.com/fagom/openalgo.git}"
+OPENALGO_BRANCH="${OPENALGO_BRANCH:-local}"
+
 # Function to log messages to both console and log file
 log_message() {
     local message="$1"
@@ -211,6 +217,42 @@ ask_fail2ban() {
     read -r -p "Set up fail2ban to block repeated failed logins on this server? [y/N]: " answer || answer=""
     case "$answer" in
         [Yy]|[Yy][Ee][Ss]) FAIL2BAN_WANTED="true" ;;
+    esac
+    return 0
+}
+
+# Optional bubblewrap, default No. It lets an agent bot's commands run in a box
+# that hides OpenAlgo's folder, .env and database; without it the bot's
+# Commands page says a command can read them. Only an interactive run is asked.
+BWRAP_WANTED="false"
+
+ask_bubblewrap() {
+    BWRAP_WANTED="false"
+    command -v apt-get >/dev/null 2>&1 || return 0
+    command -v bwrap >/dev/null 2>&1 && return 0
+    [ -t 0 ] || return 0
+    local answer=""
+    read -r -p "Install bubblewrap so agent bot commands cannot read OpenAlgo's keys? [y/N]: " answer || answer=""
+    case "$answer" in
+        [Yy]|[Yy][Ee][Ss]) BWRAP_WANTED="true" ;;
+    esac
+    return 0
+}
+
+setup_bubblewrap() {
+    [ "$BWRAP_WANTED" = "true" ] || return 0
+    if ! sudo apt-get install -y bubblewrap; then
+        log_message "Warning: bubblewrap could not be installed. Agent bot commands will not be boxed." "$YELLOW"
+    fi
+    return 0
+}
+
+ask_remote_mcp_orders() {
+    MCP_ALLOW_ORDERS="false"
+    local answer=""
+    read -r -p "Allow AI clients connected through Remote MCP to place, modify and cancel live orders? (y/N): " answer || answer=""
+    case "$answer" in
+        [Yy]|[Yy][Ee][Ss]) MCP_ALLOW_ORDERS="true" ;;
     esac
     return 0
 }
@@ -535,13 +577,19 @@ log_message "\nRemote MCP lets hosted AI clients (Claude.ai, ChatGPT) connect to
 log_message "Skip this if you only use the local MCP server with Claude Desktop / Cursor." "$YELLOW"
 read -p "Enable Remote MCP? (y/N): " enable_mcp_input
 ENABLE_REMOTE_MCP="false"
+MCP_ALLOW_ORDERS="false"
 if [[ $enable_mcp_input =~ ^[Yy]$ ]]; then
     ENABLE_REMOTE_MCP="true"
     log_message "Remote MCP will be enabled at https://$DOMAIN/mcp" "$GREEN"
+    log_message "Each new AI connector waits for your approval under Admin > Remote MCP." "$YELLOW"
+    ask_remote_mcp_orders
 fi
 
 # Optional fail2ban for this server (default No)
 ask_fail2ban
+
+# Optional bubblewrap for agent bot commands (default No)
+ask_bubblewrap
 
 # Generate random keys
 APP_KEY=$(generate_hex)
@@ -847,7 +895,8 @@ log_message "\nCloning OpenAlgo repository..." "$BLUE"
 # branch switching working. Nearly all of that 280 MB is superseded
 # frontend/dist bundles that a server never reads. A host without filter
 # support just full-clones, so this is never worse than no flag at all.
-sudo git clone --filter=blob:none https://github.com/marketcalls/openalgo.git $OPENALGO_PATH
+log_message "Source: $OPENALGO_REPO (branch: $OPENALGO_BRANCH)" "$BLUE"
+sudo git clone --filter=blob:none --branch "$OPENALGO_BRANCH" "$OPENALGO_REPO" $OPENALGO_PATH
 check_status "Failed to clone OpenAlgo repository"
 
 # Bring the backed-up .env and the trader's own files into the fresh copy,
@@ -972,12 +1021,14 @@ else
 
     # Enable Remote MCP if the operator opted in. Same-domain mode: /mcp and
     # /oauth/* are served from the same nginx vhost as the dashboard, no
-    # extra config needed. Other MCP_* keys (auto-approve, write scope, CORS
-    # allowlist) inherit their defaults from .sample.env — flip them later
-    # in .env if you want stricter behavior on a shared deployment.
+    # extra config needed. Approval of new connectors and the CORS allowlist
+    # keep their .sample.env values; order placement is on only after a yes.
     if [ "$ENABLE_REMOTE_MCP" = "true" ]; then
         sudo sed -i "s|MCP_HTTP_ENABLED = 'False'|MCP_HTTP_ENABLED = 'True'|g" $OPENALGO_PATH/.env
         sudo sed -i "s|MCP_PUBLIC_URL = ''|MCP_PUBLIC_URL = 'https://$DOMAIN'|g" $OPENALGO_PATH/.env
+        if [ "$MCP_ALLOW_ORDERS" = "true" ]; then
+            sudo sed -i "s|^MCP_OAUTH_WRITE_SCOPE_ENABLED *=.*|MCP_OAUTH_WRITE_SCOPE_ENABLED = 'True'|" $OPENALGO_PATH/.env
+        fi
         log_message "Remote MCP enabled at https://$DOMAIN/mcp" "$GREEN"
     fi
 fi
@@ -1013,7 +1064,7 @@ server {
 
     # OPENALGO_WEBHOOK_LOG_GUARD: URL credentials never enter nginx access logs.
     set \$openalgo_loggable 1;
-    if (\$uri ~ ^/(strategy|flow|chartink)/webhook/) {
+    if (\$uri ~ ^/(strategy|flow|chartink|agent)/webhook/) {
         set \$openalgo_loggable 0;
     }
     access_log /var/log/nginx/${DOMAIN}_access.log combined if=\$openalgo_loggable;
@@ -1136,7 +1187,7 @@ server {
 
     # OPENALGO_WEBHOOK_LOG_GUARD: suppress URL-secret routes before redirect logs.
     set \$openalgo_loggable 1;
-    if (\$uri ~ ^/(strategy|flow|chartink)/webhook/) {
+    if (\$uri ~ ^/(strategy|flow|chartink|agent)/webhook/) {
         set \$openalgo_loggable 0;
     }
     access_log /var/log/nginx/${DOMAIN}_access.log combined if=\$openalgo_loggable;
@@ -1164,7 +1215,7 @@ server {
 
     # OPENALGO_WEBHOOK_LOG_GUARD: URL credentials never enter nginx access logs.
     set \$openalgo_loggable 1;
-    if (\$uri ~ ^/(strategy|flow|chartink)/webhook/) {
+    if (\$uri ~ ^/(strategy|flow|chartink|agent)/webhook/) {
         set \$openalgo_loggable 0;
     }
     access_log /var/log/nginx/${DOMAIN}_access.log combined if=\$openalgo_loggable;
@@ -1429,6 +1480,7 @@ if [ "$OS_TYPE" = "centos" ] || [ "$OS_TYPE" = "fedora" ] || [ "$OS_TYPE" = "rhe
 fi
 
 setup_fail2ban
+setup_bubblewrap
 
 log_message "\nInstallation completed successfully!" "$GREEN"
 log_message "\nInstallation Summary:" "$YELLOW"
@@ -1447,6 +1499,11 @@ log_message "Nginx Config: $NGINX_CONFIG_FILE" "$BLUE"
 log_message "SSL: Enabled with Let's Encrypt" "$BLUE"
 if [ "$ENABLE_REMOTE_MCP" = "true" ]; then
     log_message "Remote MCP: Enabled at https://$DOMAIN/mcp" "$BLUE"
+    if sudo grep -qiE "^[[:space:]]*MCP_OAUTH_WRITE_SCOPE_ENABLED[[:space:]]*=[[:space:]]*['\"]?true['\"]?[[:space:]]*$" "$OPENALGO_PATH/.env"; then
+        log_message "Remote MCP order placement: On" "$BLUE"
+    else
+        log_message "Remote MCP order placement: Off (turn it on under Admin > Remote MCP)" "$BLUE"
+    fi
 else
     log_message "Remote MCP: Disabled" "$BLUE"
 fi
