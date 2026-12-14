@@ -10,6 +10,7 @@
  */
 
 import { brokerConfigApi, csrfToken } from '@/api/broker-config'
+import { readJsonReply } from '@/lib/jsonReply'
 
 /** The Broker Configuration page. */
 export const BROKER_SETUP_PATH = '/broker/config'
@@ -68,7 +69,7 @@ async function postJson(url: string, payload: unknown) {
       headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
       body: JSON.stringify(payload),
     })
-    const body = await res.json().catch(() => null)
+    const body = await readJsonReply(res).catch(() => null)
     return { ok: res.ok && body?.status === 'success', body }
   } catch {
     return { ok: false as const, body: { message: 'Could not reach OpenAlgo. Try again.' } }
@@ -85,10 +86,17 @@ export type BrokerLoginStart =
  * used now, records the login for this browser and answers with the address
  * that begins it (the broker's site, OpenAlgo's form or a one-click sign-in),
  * so no broker key reaches the page.
+ *
+ * `relogin` asks for a new sign-in to the broker this browser's session is
+ * on, after the server refused to reopen that session: the server then never
+ * answers with the dashboard instead.
  */
-export async function startBrokerLogin(broker: string): Promise<BrokerLoginStart> {
+export async function startBrokerLogin(broker: string, relogin = false): Promise<BrokerLoginStart> {
   const failed = 'The broker login could not be started. Try again.'
-  const { ok, body } = await postJson('/auth/broker/login', { broker })
+  const { ok, body } = await postJson(
+    '/auth/broker/login',
+    relogin ? { broker, relogin: true } : { broker }
+  )
   if (ok && typeof body?.url === 'string' && body.url) return { url: body.url }
   return { error: (typeof body?.message === 'string' && body.message) || failed }
 }

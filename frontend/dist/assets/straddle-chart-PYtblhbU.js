@@ -1,1 +1,0 @@
-import{i as e}from"./client-wf5xZPTh.js";var t={getStraddleData:async t=>(await e.post(`/straddle/api/straddle-data`,t)).data,getIntervals:async()=>(await e.get(`/straddle/api/intervals`)).data};export{t};

@@ -23,6 +23,8 @@
 
 import { Check, ChevronsUpDown, RefreshCw } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+
+import { useOptionChainLive } from '@/hooks/useOptionChainLive'
 import { scalpingApi } from '@/api/scalping'
 import { Button } from '@/components/ui/button'
 import {
@@ -44,7 +46,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useMarketStatus } from '@/hooks/useMarketStatus'
-import { useOptionChainLive } from '@/hooks/useOptionChainLive'
+import { putCallRatio } from '@/lib/putCallRatio'
+import { formatRatio } from '@/lib/trading/format'
 import { needsPreviousClose } from '@/lib/trading/previousClose'
 import type { SearchRow } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
@@ -142,9 +145,9 @@ function compact(value: number | undefined): string {
  * One leg's value for the selected metric.
  *
  * Everything unavailable renders as a dash rather than a zero. A leg with no
- * quote, or one on an expired chain, cannot be inverted, and printing 0.00
- * would read as a real measurement of zero volatility or zero sensitivity.
- * That distinction is the whole reason to show Greeks at all.
+ * quote cannot be inverted, nor can one past its expiry cut-off, and printing
+ * 0.00 would read as a real measurement of zero volatility or zero
+ * sensitivity. That distinction is the whole reason to show Greeks at all.
  */
 function metricOf(leg: OptionData | null, metric: Metric): string {
   if (!leg) return '-'
@@ -207,7 +210,9 @@ function OrderPills({
           className={cn(
             'rounded px-1 py-0.5 text-[9px] font-bold leading-none text-white transition-colors',
             'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
-            action === 'BUY' ? 'bg-buy hover:bg-buy/90' : 'bg-warning hover:bg-warning/90'
+            action === 'BUY'
+              ? 'bg-emerald-600 hover:bg-emerald-700'
+              : 'bg-amber-600 hover:bg-amber-700'
           )}
           aria-label={`${action === 'BUY' ? 'Buy' : 'Sell'} ${leg.symbol}`}
           title={`${action === 'BUY' ? 'Buy' : 'Sell'} ${leg.symbol}`}
@@ -346,11 +351,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
     prefs.exchange,
     prefs.expiry,
     STRIKE_COUNT,
-    {
-      enabled: Boolean(prefs.underlying && prefs.expiry),
-      oiRefreshInterval: 30000,
-      pauseWhenHidden: true,
-    }
+    { enabled: Boolean(prefs.underlying && prefs.expiry), oiRefreshInterval: 30000, pauseWhenHidden: true }
   )
 
   const marketOpen = isMarketOpen(prefs.exchange)
@@ -363,7 +364,9 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
   }
 
   /* ── derived ──────────────────────────────────────────────────────────── */
-  const rows = chain?.chain ?? []
+  // Memoised so an empty chain is one array, not a new one each render that
+  // would recompute every figure below.
+  const rows = useMemo(() => chain?.chain ?? [], [chain])
 
   /** The widest OI on screen, so the bars are scaled to what is visible. */
   const peakOi = useMemo(
@@ -374,7 +377,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
   const pcr = useMemo(() => {
     const ce = rows.reduce((sum, r) => sum + (r.ce?.oi ?? 0), 0)
     const pe = rows.reduce((sum, r) => sum + (r.pe?.oi ?? 0), 0)
-    return ce > 0 ? pe / ce : 0
+    return putCallRatio(pe, ce)
   }, [rows])
 
   const chartLeg = (leg: OptionData | null) => {
@@ -442,7 +445,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
               className="h-8 min-w-0 flex-1 justify-between px-2 text-[12px] font-medium"
             >
               <span className="truncate">{prefs.underlying || 'Select'}</span>
-              <ChevronsUpDown className="size-4 shrink-0 opacity-50" />
+              <ChevronsUpDown className="h-3 w-3 shrink-0 opacity-50" />
             </Button>
           </PopoverTrigger>
           <PopoverContent className="w-[220px] p-0" align="start">
@@ -467,7 +470,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
                     >
                       <Check
                         className={cn(
-                          'mr-2 size-4',
+                          'mr-2 h-3.5 w-3.5',
                           prefs.underlying === name ? 'opacity-100' : 'opacity-0'
                         )}
                       />
@@ -488,7 +491,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
           title="Refresh"
           aria-label="Refresh option chain"
         >
-          <RefreshCw className={cn('size-4', loading && 'animate-spin')} />
+          <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
         </Button>
       </div>
 
@@ -551,8 +554,8 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
             <span
               className={cn(
                 'font-medium tabular-nums',
-                spotDirection === 'up' && 'text-profit',
-                spotDirection === 'down' && 'text-loss',
+                spotDirection === 'up' && 'text-emerald-600 dark:text-emerald-400',
+                spotDirection === 'down' && 'text-rose-600 dark:text-rose-400',
                 spotDirection === 'flat' && 'text-foreground'
               )}
             >
@@ -570,7 +573,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
             title={`Across ${rows.length} strikes on screen`}
           >
             <span className="text-muted-foreground">PCR({rows.length})</span>
-            <span className="font-medium tabular-nums">{pcr ? pcr.toFixed(2) : '-'}</span>
+            <span className="font-medium tabular-nums">{formatRatio(pcr)}</span>
           </span>
         </div>
       )}
@@ -604,7 +607,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
           <div className="flex flex-col items-center gap-2 p-6 text-center">
             <p className="text-[12px] text-muted-foreground">{chainError}</p>
             <Button variant="outline" size="sm" className="h-7 gap-1.5" onClick={retry}>
-              <RefreshCw className="size-4" />
+              <RefreshCw className="h-3.5 w-3.5" />
               Retry
             </Button>
           </div>
@@ -640,7 +643,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
                 <div
                   className={cn(
                     'group/leg relative flex items-center gap-1 justify-end px-2 py-1 transition-colors',
-                    ceOtm ? 'bg-warning/5 hover:bg-warning/15' : 'hover:bg-accent',
+                    ceOtm ? 'bg-amber-500/5 hover:bg-amber-500/15' : 'hover:bg-accent',
                     activeSymbol === `${prefs.exchange}:${row.ce?.symbol}` &&
                       'font-medium ring-1 ring-inset ring-primary/60'
                   )}
@@ -650,7 +653,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
                       in the same cell with nothing to tell them apart. */}
                   {metric === 'oi' && (
                     <span
-                      className="pointer-events-none absolute inset-y-0 right-0 bg-gradient-to-l from-success/25 to-transparent"
+                      className="pointer-events-none absolute inset-y-0 right-0 bg-gradient-to-l from-emerald-500/25 to-transparent"
                       style={{ width: `${Math.min(100, ((row.ce?.oi ?? 0) / peakOi) * 100)}%` }}
                       aria-hidden="true"
                     />
@@ -701,7 +704,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
                 <div
                   className={cn(
                     'group/leg relative flex items-center gap-1 justify-start px-2 py-1 transition-colors',
-                    peOtm ? 'bg-warning/5 hover:bg-warning/15' : 'hover:bg-accent',
+                    peOtm ? 'bg-amber-500/5 hover:bg-amber-500/15' : 'hover:bg-accent',
                     activeSymbol === `${prefs.exchange}:${row.pe?.symbol}` &&
                       'font-medium ring-1 ring-inset ring-primary/60'
                   )}
@@ -711,7 +714,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
                       in the same cell with nothing to tell them apart. */}
                   {metric === 'oi' && (
                     <span
-                      className="pointer-events-none absolute inset-y-0 left-0 bg-gradient-to-r from-destructive/25 to-transparent"
+                      className="pointer-events-none absolute inset-y-0 left-0 bg-gradient-to-r from-rose-500/25 to-transparent"
                       style={{ width: `${Math.min(100, ((row.pe?.oi ?? 0) / peakOi) * 100)}%` }}
                       aria-hidden="true"
                     />
@@ -751,14 +754,14 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
           the numbers above have stopped moving. */}
       {rows.length > 0 &&
         (chainError && lastUpdate ? (
-          <p className="shrink-0 border-t px-2 py-1 text-[10px] text-warning">
+          <p className="shrink-0 border-t px-2 py-1 text-[10px] text-amber-600 dark:text-amber-400">
             Not updating. Last loaded {lastUpdate.toLocaleTimeString()}
           </p>
         ) : marketOpen && !isStreaming && lastUpdate ? (
           // Streaming is the point of this panel. If the socket is not up the
           // numbers are still refreshed by the structural poll, just far more
           // slowly, and saying so beats letting them read as live.
-          <p className="shrink-0 border-t px-2 py-1 text-[10px] text-warning">
+          <p className="shrink-0 border-t px-2 py-1 text-[10px] text-amber-600 dark:text-amber-400">
             Not streaming. Last update {lastUpdate.toLocaleTimeString()}
           </p>
         ) : !marketOpen ? (

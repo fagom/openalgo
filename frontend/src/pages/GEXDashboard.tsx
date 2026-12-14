@@ -22,9 +22,16 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
-import { CHART_FONT, getChartPalette, withAlpha } from '@/lib/chartTheme'
+import { openInterestInLots } from '@/lib/openInterestLots'
 import Plot from '@/lib/Plot2D'
 import { serverSentence } from '@/lib/serverSentence'
+import {
+  compactIndian,
+  formatIndian,
+  formatRatio,
+  formatStrike,
+  PLOTLY_INDIAN_LOCALE,
+} from '@/lib/trading/format'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -41,18 +48,11 @@ function convertExpiryForAPI(expiry: string): string {
   return expiry.replace(/-/g, '').toUpperCase()
 }
 
-export function formatNumber(num: number): string {
-  const sign = num < 0 ? '-' : ''
-  const abs = Math.abs(num)
-  if (abs >= 10000000) return `${sign}${(abs / 10000000).toFixed(1)}Cr`
-  if (abs >= 100000) return `${sign}${(abs / 100000).toFixed(1)}L`
-  if (abs >= 1000) return `${sign}${(abs / 1000).toFixed(1)}K`
-  return num.toFixed(0)
-}
-
 export default function GEXDashboard() {
   const { mode, appMode } = useThemeStore()
   const { toolsFnoExchanges, defaultToolsFnoExchange, defaultUnderlyings } = useSupportedExchanges()
+  const isAnalyzer = appMode === 'analyzer'
+  const isDark = mode === 'dark' || isAnalyzer
 
   const [selectedExchange, setSelectedExchange] = useState(defaultToolsFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(
@@ -169,6 +169,7 @@ export default function GEXDashboard() {
     if (selectedExpiry) {
       fetchGEXData()
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- fires on a new expiry only: fetchGEXData changes with the exchange and underlying first, and firing then would request a stale expiry for the new pair
   }, [selectedExpiry])
 
   // Auto-refresh
@@ -185,27 +186,32 @@ export default function GEXDashboard() {
   }, [autoRefresh, fetchGEXData, selectedExpiry])
 
   // Theme colors for Plotly
-  const themeColors = useMemo(() => {
-    const p = getChartPalette(mode, appMode)
-    return {
+  const themeColors = useMemo(
+    () => ({
       bg: 'rgba(0,0,0,0)',
       paper: 'rgba(0,0,0,0)',
-      text: p.text,
-      grid: p.grid,
-      ceBar: p.up,
-      peBar: p.down,
-      positiveGex: p.primary,
-      negativeGex: p.series[1],
-      atmLine: withAlpha(p.text, 0.55),
-      hoverBg: p.tooltipBg,
-      hoverFont: p.tooltipText,
-      hoverBorder: p.tooltipBorder,
-    }
-  }, [mode, appMode])
+      text: isDark ? '#e0e0e0' : '#333333',
+      grid: isDark
+        ? isAnalyzer
+          ? 'rgba(180,160,255,0.1)'
+          : 'rgba(255,255,255,0.1)'
+        : 'rgba(0,0,0,0.08)',
+      ceBar: '#22c55e',
+      peBar: '#ef4444',
+      positiveGex: '#3b82f6',
+      negativeGex: '#f97316',
+      atmLine: isDark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.5)',
+      hoverBg: isDark ? (isAnalyzer ? '#2d2545' : '#1e293b') : '#ffffff',
+      hoverFont: isDark ? '#e0e0e0' : '#333333',
+      hoverBorder: isDark ? (isAnalyzer ? '#7c3aed' : '#475569') : '#e2e8f0',
+    }),
+    [isDark, isAnalyzer]
+  )
 
   // Plotly config
   const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
     () => ({
+      ...PLOTLY_INDIAN_LOCALE,
       displayModeBar: true,
       displaylogo: false,
       modeBarButtonsToRemove: [
@@ -224,14 +230,17 @@ export default function GEXDashboard() {
   const oiWallsPlot = useMemo(() => {
     if (!gexData?.chain) return { data: [], layout: {} }
 
-    const lotSize = gexData.lot_size || 1
     const atmStrike = gexData.atm_strike
     const chain = gexData.chain
 
     const xIndices = chain.map((_, i) => i)
-    const tickLabels = chain.map((item) => item.strike.toString())
-    const ceOILots = chain.map((item) => Math.round(item.ce_oi / lotSize))
-    const peOILots = chain.map((item) => Math.round(item.pe_oi / lotSize))
+    const tickLabels = chain.map((item) => formatStrike(item.strike))
+    const ceOILots = chain.map((item) =>
+      openInterestInLots(item.ce_oi, gexData.lot_size, gexData.oi_unit)
+    )
+    const peOILots = chain.map((item) =>
+      openInterestInLots(item.pe_oi, gexData.lot_size, gexData.oi_unit)
+    )
 
     const tickStep = Math.max(1, Math.floor(chain.length / 15))
     const tickVals = xIndices.filter((_, i) => i % tickStep === 0)
@@ -269,7 +278,7 @@ export default function GEXDashboard() {
               x: atmIndex,
               y: 1,
               yref: 'paper' as const,
-              text: `ATM ${atmStrike}`,
+              text: `ATM ${formatStrike(atmStrike)}`,
               showarrow: false,
               font: { color: themeColors.text, size: 11 },
               yanchor: 'bottom' as const,
@@ -301,7 +310,7 @@ export default function GEXDashboard() {
       },
       paper_bgcolor: themeColors.paper,
       plot_bgcolor: themeColors.bg,
-      font: { color: themeColors.text, family: CHART_FONT },
+      font: { color: themeColors.text, family: 'system-ui, sans-serif' },
       barmode: 'group' as const,
       bargap: 0.15,
       hovermode: 'x unified' as const,
@@ -331,6 +340,7 @@ export default function GEXDashboard() {
       yaxis: {
         title: { text: 'Open Interest (lots)', font: { color: themeColors.text, size: 12 } },
         tickfont: { color: themeColors.text, size: 10 },
+        tickformat: ',',
         gridcolor: themeColors.grid,
       },
       annotations,
@@ -348,7 +358,7 @@ export default function GEXDashboard() {
     const chain = gexData.chain
 
     const xIndices = chain.map((_, i) => i)
-    const tickLabels = chain.map((item) => item.strike.toString())
+    const tickLabels = chain.map((item) => formatStrike(item.strike))
     const netGexValues = chain.map((item) => item.net_gex)
 
     // Color bars based on positive/negative
@@ -383,7 +393,7 @@ export default function GEXDashboard() {
               x: atmIndex,
               y: 1,
               yref: 'paper' as const,
-              text: `ATM ${atmStrike}`,
+              text: `ATM ${formatStrike(atmStrike)}`,
               showarrow: false,
               font: { color: themeColors.text, size: 11 },
               yanchor: 'bottom' as const,
@@ -425,7 +435,7 @@ export default function GEXDashboard() {
       },
       paper_bgcolor: themeColors.paper,
       plot_bgcolor: themeColors.bg,
-      font: { color: themeColors.text, family: CHART_FONT },
+      font: { color: themeColors.text, family: 'system-ui, sans-serif' },
       hovermode: 'x unified' as const,
       hoverlabel: {
         bgcolor: themeColors.hoverBg,
@@ -444,8 +454,12 @@ export default function GEXDashboard() {
         tickangle: -45,
       },
       yaxis: {
-        title: { text: 'Net GEX (gamma x OI x lot)', font: { color: themeColors.text, size: 12 } },
+        title: {
+          text: 'Net GEX (gamma x open interest in units)',
+          font: { color: themeColors.text, size: 12 },
+        },
         tickfont: { color: themeColors.text, size: 10 },
+        tickformat: ',',
         gridcolor: themeColors.grid,
       },
       annotations,
@@ -460,17 +474,17 @@ export default function GEXDashboard() {
     if (!gexData?.chain) return { topCallOI: [], topPutOI: [], topNetGex: [] }
 
     const chain = [...gexData.chain]
-    const lotSize = gexData.lot_size || 1
+    const inLots = (oi: number) => openInterestInLots(oi, gexData.lot_size, gexData.oi_unit)
 
     const topCallOI = [...chain]
       .sort((a, b) => b.ce_oi - a.ce_oi)
       .slice(0, 5)
-      .map((item) => ({ strike: item.strike, value: Math.round(item.ce_oi / lotSize) }))
+      .map((item) => ({ strike: item.strike, value: inLots(item.ce_oi) }))
 
     const topPutOI = [...chain]
       .sort((a, b) => b.pe_oi - a.pe_oi)
       .slice(0, 5)
-      .map((item) => ({ strike: item.strike, value: Math.round(item.pe_oi / lotSize) }))
+      .map((item) => ({ strike: item.strike, value: inLots(item.pe_oi) }))
 
     const topNetGex = [...chain]
       .sort((a, b) => Math.abs(b.net_gex) - Math.abs(a.net_gex))
@@ -578,24 +592,24 @@ export default function GEXDashboard() {
       {gexData && gexData.status === 'success' && (
         <div className="flex flex-wrap gap-2">
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            Spot: {gexData.spot_price?.toFixed(1)}
+            Spot: {formatIndian(gexData.spot_price, 2)}
           </Badge>
           {gexData.futures_price && (
             <Badge variant="secondary" className="text-sm px-3 py-1">
-              Futures: {gexData.futures_price.toFixed(1)}
+              Futures: {formatIndian(gexData.futures_price, 2)}
             </Badge>
           )}
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            Lot Size: {gexData.lot_size}
+            Lot Size: {formatIndian(gexData.lot_size, 0)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            PCR: {gexData.pcr_oi?.toFixed(2)}
+            PCR: {formatRatio(gexData.pcr_oi)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            ATM: {gexData.atm_strike}
+            ATM: {formatStrike(gexData.atm_strike)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            Net GEX: {formatNumber(gexData.total_net_gex || 0)}
+            Net GEX: {compactIndian(gexData.total_net_gex || 0)}
           </Badge>
         </div>
       )}
@@ -667,9 +681,9 @@ export default function GEXDashboard() {
                     className="flex justify-between text-sm py-1 border-b border-border/50 last:border-0"
                   >
                     <span className="text-muted-foreground">
-                      {idx + 1}. {item.strike}
+                      {idx + 1}. {formatStrike(item.strike)}
                     </span>
-                    <span className="font-medium text-destructive">{formatNumber(item.value)}</span>
+                    <span className="font-medium text-red-500">{compactIndian(item.value)}</span>
                   </div>
                 ))}
               </div>
@@ -687,9 +701,9 @@ export default function GEXDashboard() {
                     className="flex justify-between text-sm py-1 border-b border-border/50 last:border-0"
                   >
                     <span className="text-muted-foreground">
-                      {idx + 1}. {item.strike}
+                      {idx + 1}. {formatStrike(item.strike)}
                     </span>
-                    <span className="font-medium text-success">{formatNumber(item.value)}</span>
+                    <span className="font-medium text-green-500">{compactIndian(item.value)}</span>
                   </div>
                 ))}
               </div>
@@ -707,13 +721,13 @@ export default function GEXDashboard() {
                     className="flex justify-between text-sm py-1 border-b border-border/50 last:border-0"
                   >
                     <span className="text-muted-foreground">
-                      {idx + 1}. {item.strike}
+                      {idx + 1}. {formatStrike(item.strike)}
                     </span>
                     <span
-                      className={`font-medium ${item.value >= 0 ? 'text-primary' : 'text-warning'}`}
+                      className={`font-medium ${item.value >= 0 ? 'text-blue-500' : 'text-orange-500'}`}
                     >
                       {item.value >= 0 ? '+' : ''}
-                      {formatNumber(item.value)}
+                      {compactIndian(item.value)}
                     </span>
                   </div>
                 ))}
@@ -752,23 +766,23 @@ export default function GEXDashboard() {
                     return (
                       <tr
                         key={item.strike}
-                        className={`border-b border-border/30 ${isATM ? 'bg-warning/10 font-semibold' : 'hover:bg-muted/50'}`}
+                        className={`border-b border-border/30 ${isATM ? 'bg-yellow-500/10 font-semibold' : 'hover:bg-muted/50'}`}
                       >
                         <td className="py-1.5 px-3">
-                          {item.strike}
-                          {isATM && <span className="ml-2 text-xs text-warning">ATM</span>}
+                          {formatStrike(item.strike)}
+                          {isATM && <span className="ml-2 text-xs text-yellow-500">ATM</span>}
                         </td>
-                        <td className="py-1.5 px-3 text-right text-destructive">
-                          {item.ce_gex.toFixed(2)}
+                        <td className="py-1.5 px-3 text-right text-red-500">
+                          {formatIndian(item.ce_gex, 2)}
                         </td>
-                        <td className="py-1.5 px-3 text-right text-success">
-                          {item.pe_gex.toFixed(2)}
+                        <td className="py-1.5 px-3 text-right text-green-500">
+                          {formatIndian(item.pe_gex, 2)}
                         </td>
                         <td
-                          className={`py-1.5 px-3 text-right font-medium ${item.net_gex >= 0 ? 'text-primary' : 'text-warning'}`}
+                          className={`py-1.5 px-3 text-right font-medium ${item.net_gex >= 0 ? 'text-blue-500' : 'text-orange-500'}`}
                         >
                           {item.net_gex >= 0 ? '+' : ''}
-                          {item.net_gex.toFixed(2)}
+                          {formatIndian(item.net_gex, 2)}
                         </td>
                       </tr>
                     )
@@ -777,17 +791,17 @@ export default function GEXDashboard() {
                 <tfoot className="sticky bottom-0 bg-background border-t-2 border-border">
                   <tr className="font-semibold">
                     <td className="py-2 px-3">Total</td>
-                    <td className="py-2 px-3 text-right text-destructive">
-                      {(gexData.total_ce_gex || 0).toFixed(2)}
+                    <td className="py-2 px-3 text-right text-red-500">
+                      {formatIndian(gexData.total_ce_gex || 0, 2)}
                     </td>
-                    <td className="py-2 px-3 text-right text-success">
-                      {(gexData.total_pe_gex || 0).toFixed(2)}
+                    <td className="py-2 px-3 text-right text-green-500">
+                      {formatIndian(gexData.total_pe_gex || 0, 2)}
                     </td>
                     <td
-                      className={`py-2 px-3 text-right ${(gexData.total_net_gex || 0) >= 0 ? 'text-primary' : 'text-warning'}`}
+                      className={`py-2 px-3 text-right ${(gexData.total_net_gex || 0) >= 0 ? 'text-blue-500' : 'text-orange-500'}`}
                     >
                       {(gexData.total_net_gex || 0) >= 0 ? '+' : ''}
-                      {(gexData.total_net_gex || 0).toFixed(2)}
+                      {formatIndian(gexData.total_net_gex || 0, 2)}
                     </td>
                   </tr>
                 </tfoot>

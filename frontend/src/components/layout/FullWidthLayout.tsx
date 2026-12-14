@@ -1,4 +1,5 @@
 import { Navigate, Outlet } from 'react-router'
+import { AgentEvents } from '@/components/agent/AgentEvents'
 import { SocketProvider } from '@/components/socket/SocketProvider'
 import { useAuthStore } from '@/stores/authStore'
 import { MarketTicker } from './MarketTicker'
@@ -20,6 +21,7 @@ export function FullWidthLayout() {
 
   return (
     <SocketProvider>
+      <AgentEvents />
       <div className="h-screen bg-background flex flex-col overflow-hidden">
         {/* The page gets everything above the ticker. Pages here size to
             their parent (h-full / flex-1), never to the viewport, or the

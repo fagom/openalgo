@@ -94,8 +94,9 @@ export default function VolSurface() {
   }, [mode, appMode, isDark, isAnalyzer])
 
   // Fetch underlyings when exchange changes
+  const exchangeDefaults = defaultUnderlyings[selectedExchange]
   useEffect(() => {
-    const defaults = defaultUnderlyings[selectedExchange] || []
+    const defaults = exchangeDefaults || []
     setUnderlyings(defaults)
     setSelectedUnderlying(defaults[0] || '')
     setExpiries([])
@@ -121,7 +122,7 @@ export default function VolSurface() {
     return () => {
       cancelled = true
     }
-  }, [selectedExchange, defaultUnderlyings[selectedExchange]])
+  }, [selectedExchange, exchangeDefaults])
 
   // Fetch expiries when underlying changes
   useEffect(() => {
@@ -177,6 +178,7 @@ export default function VolSurface() {
       if (requestIdRef.current !== requestId) return
       if (res.status === 'success' && res.data) {
         setSurfaceData(res.data)
+        if (res.message) showToast.warning(res.message)
       } else {
         showToast.error(res.message || 'Failed to load vol surface')
       }

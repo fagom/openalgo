@@ -44,6 +44,7 @@ import {
   Stat,
   signed,
   TONE,
+  TONE_FILL,
   toneOf,
   whole,
 } from './cards'
@@ -271,10 +272,7 @@ function Ladder({
                 <td className={cn('relative py-px text-left', TONE[tone])}>
                   <span
                     aria-hidden
-                    className={cn(
-                      'absolute inset-y-0 left-0 rounded-sm',
-                      tone === 'up' ? 'bg-profit/10' : 'bg-loss/10'
-                    )}
+                    className={cn('absolute inset-y-0 left-0 rounded-sm', TONE_FILL[tone])}
                     style={{ width: `${((row.quantity ?? 0) / largest) * 100}%` }}
                   />
                   <span className="relative">
@@ -396,7 +394,7 @@ export function LiveQuotesCard({ spec, title, source, className }: LiveQuotesCar
     <figure
       ref={host}
       className={cn(
-        'my-3 min-w-0 overflow-hidden rounded-lg border border-border bg-card',
+        '@container my-3 min-w-0 overflow-hidden rounded-lg border border-border bg-card',
         className
       )}
       aria-label={label}
@@ -407,7 +405,11 @@ export function LiveQuotesCard({ spec, title, source, className }: LiveQuotesCar
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[13px] font-semibold text-foreground">Live {parsed.mode}</span>
             <Chip>{`${rows.length} instrument${rows.length === 1 ? '' : 's'}`}</Chip>
-            {parsed.analyze && <Chip className="border-warning/40 text-warning">Analyze</Chip>}
+            {parsed.analyze && (
+              <Chip className="border-amber-500/40 text-amber-600 dark:text-amber-400">
+                Analyze
+              </Chip>
+            )}
           </div>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
             {statusLine(state, {
@@ -477,7 +479,7 @@ export function LiveQuotesCard({ spec, title, source, className }: LiveQuotesCar
 
               {/* Quote and Depth both carry the session. LTP does not. */}
               {parsed.mode !== 'LTP' && (
-                <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
+                <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 @md:grid-cols-4">
                   {values.open !== undefined && <Stat label="Open" value={price(values.open)} />}
                   {values.high !== undefined && (
                     <Stat

@@ -1454,8 +1454,8 @@ export class TradingTerminal {
   private alertFacts(event: { time?: number; index?: number; price?: number }): AlertFacts {
     const bars = this.shownBars
     // On a Kagi chart an element's own volume is its line thickness, not traded
-    // volume, so read what the volume bars show on every transformed chart.
-    const at = this.withDrawnVolume(
+    // volume, so every transformed chart reads the volume summed under the element.
+    const at = this.withVolumeUnder(
       (typeof event.index === 'number' && event.index >= 0 && event.index < bars.length
         ? bars[event.index]
         : [...bars].reverse().find((bar: Bar) => bar.time === event.time)) ?? null
@@ -1778,6 +1778,7 @@ export class TradingTerminal {
     path: string,
     body: Record<string, unknown> = {}
   ): Promise<T> {
+    // react-doctor-disable-next-line react-doctor/no-fetch-response-used-without-status-check -- a failed status throws on the next line (!res.ok || j.status === 'error'); the body is read first only for the server's message
     const res = await fetch(`/api/v1/${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1879,6 +1880,22 @@ export class TradingTerminal {
       else hi = mid - 1
     }
     return { ...bar, volume: undefined }
+  }
+
+  /**
+   * A fired element with the traded volume under it, summed from the raw bars.
+   *
+   * openalgo-charts 2.7.5 raises `alert:triggered` inside the series update,
+   * before the volume bars are written for that update, so on a live update
+   * they still hold the previous total. This is the sum `setTransformedVolume`
+   * then draws.
+   */
+  private withVolumeUnder(bar: Bar | null): Bar | null {
+    if (!bar || !this.chart || !this.transformed()) return bar
+    const under = volumeUnderElements(this.chart.primaryBars(), this.rawBars).find(
+      (point) => point.time === bar.time
+    )
+    return { ...bar, volume: under?.close }
   }
 
   /** Volume on the elements drawn: each element sums the raw bars it was formed from. */

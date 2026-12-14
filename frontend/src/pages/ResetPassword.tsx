@@ -18,6 +18,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
+import { readJsonReply } from '@/lib/jsonReply'
 import { showToast } from '@/utils/toast'
 
 type Step = 'email' | 'method' | 'totp' | 'email_sent' | 'password'
@@ -28,6 +29,17 @@ interface PasswordRequirements {
   lowercase: boolean
   number: boolean
   special: boolean
+}
+
+function RequirementItem({ met, label }: { met: boolean; label: string }) {
+  return (
+    <div
+      className={`flex items-center gap-2 text-sm transition-colors ${met ? 'text-green-500' : 'text-muted-foreground'}`}
+    >
+      <Check className={`h-4 w-4 ${met ? 'opacity-100' : 'opacity-0'}`} />
+      <span>{label}</span>
+    </div>
+  )
 }
 
 export default function ResetPassword() {
@@ -51,7 +63,6 @@ export default function ResetPassword() {
     special: false,
   })
   const [passwordStrength, setPasswordStrength] = useState(0)
-  const [passwordsMatch, setPasswordsMatch] = useState<boolean | null>(null)
 
   // Check URL params for email link verification
   useEffect(() => {
@@ -103,22 +114,16 @@ export default function ResetPassword() {
     setPasswordStrength(score)
   }, [password])
 
-  // Check password match
-  useEffect(() => {
-    if (confirmPassword === '') {
-      setPasswordsMatch(null)
-    } else {
-      setPasswordsMatch(password === confirmPassword)
-    }
-  }, [password, confirmPassword])
+  // Whether the two boxes agree; null until the second one has been typed in.
+  const passwordsMatch = confirmPassword === '' ? null : password === confirmPassword
 
   const allRequirementsMet = Object.values(requirements).every(Boolean)
   const canSubmitPassword = allRequirementsMet && passwordsMatch === true
 
   const getStrengthLabel = () => {
-    if (passwordStrength >= 80) return { label: 'Strong', color: 'text-profit' }
-    if (passwordStrength >= 50) return { label: 'Medium', color: 'text-warning' }
-    if (passwordStrength > 0) return { label: 'Weak', color: 'text-loss' }
+    if (passwordStrength >= 80) return { label: 'Strong', color: 'text-green-500' }
+    if (passwordStrength >= 50) return { label: 'Medium', color: 'text-yellow-500' }
+    if (passwordStrength > 0) return { label: 'Weak', color: 'text-red-500' }
     return { label: '', color: '' }
   }
 
@@ -139,7 +144,7 @@ export default function ResetPassword() {
         body: JSON.stringify({ step: 'email', email }),
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         setStep('method')
@@ -169,7 +174,7 @@ export default function ResetPassword() {
         body: JSON.stringify({ step: `select_${method}`, email }),
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         if (method === 'totp') {
@@ -204,7 +209,7 @@ export default function ResetPassword() {
         body: JSON.stringify({ step: 'totp', email, totp_code: totpCode }),
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         setToken(data.token || '')
@@ -244,7 +249,7 @@ export default function ResetPassword() {
         }),
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         setSuccess('Password reset successfully! Redirecting to login...')
@@ -262,15 +267,6 @@ export default function ResetPassword() {
     }
   }
 
-  const RequirementItem = ({ met, label }: { met: boolean; label: string }) => (
-    <div
-      className={`flex items-center gap-2 text-sm transition-colors ${met ? 'text-success' : 'text-muted-foreground'}`}
-    >
-      <Check className={`h-4 w-4 ${met ? 'opacity-100' : 'opacity-0'}`} />
-      <span>{label}</span>
-    </div>
-  )
-
   return (
     <div className="min-h-[calc(100vh-8rem)] flex items-center justify-center p-4">
       <div className="w-full max-w-lg">
@@ -287,9 +283,11 @@ export default function ResetPassword() {
             )}
 
             {success && (
-              <Alert className="border-success/60 bg-success/10">
-                <CheckCircle className="h-4 w-4 text-success" />
-                <AlertDescription className="text-success">{success}</AlertDescription>
+              <Alert className="border-green-500 bg-green-50 dark:bg-green-950">
+                <CheckCircle className="h-4 w-4 text-green-500" />
+                <AlertDescription className="text-green-700 dark:text-green-300">
+                  {success}
+                </AlertDescription>
               </Alert>
             )}
 
@@ -405,8 +403,8 @@ export default function ResetPassword() {
             {step === 'email_sent' && (
               <div className="text-center space-y-4">
                 <div className="flex justify-center">
-                  <div className="w-16 h-16 rounded-full bg-success flex items-center justify-center">
-                    <Mail className="h-8 w-8 text-success-foreground" />
+                  <div className="w-16 h-16 rounded-full bg-green-500 flex items-center justify-center">
+                    <Mail className="h-8 w-8 text-white" />
                   </div>
                 </div>
                 <h3 className="text-lg font-semibold">Check Your Email</h3>
@@ -469,9 +467,7 @@ export default function ResetPassword() {
                     required
                   />
                   {passwordsMatch !== null && (
-                    <p
-                      className={`text-sm ${passwordsMatch ? 'text-success' : 'text-destructive'}`}
-                    >
+                    <p className={`text-sm ${passwordsMatch ? 'text-green-500' : 'text-red-500'}`}>
                       {passwordsMatch ? 'Passwords match' : 'Passwords do not match'}
                     </p>
                   )}

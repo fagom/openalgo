@@ -264,8 +264,32 @@ export function PlaceOrderDialog({
     useDepthFallback: true,
   })
 
-  // Reset form when dialog opens with new values
-  useEffect(() => {
+  // Reset the form when the dialog opens, or when its values change while it
+  // is open. Done during render rather than in an effect, so the dialog never
+  // shows the previous order's figures for a frame.
+  const formInputs = {
+    open,
+    initialAction,
+    initialQuantity,
+    lotSize,
+    initialPriceType,
+    initialProduct,
+    initialPrice,
+    initialTriggerPrice,
+    exchange,
+  }
+  // Null until the first render, so a dialog mounted already open is reset too:
+  // its initial state is not checked against the exchange. Compared with
+  // Object.is, as effect dependencies are, so a NaN price counts as unchanged
+  // instead of resetting the form on every render.
+  const [seenInputs, setSeenInputs] = useState<typeof formInputs | null>(null)
+  if (
+    seenInputs === null ||
+    (Object.keys(formInputs) as Array<keyof typeof formInputs>).some(
+      (key) => !Object.is(formInputs[key], seenInputs[key])
+    )
+  ) {
+    setSeenInputs(formInputs)
     if (open) {
       setFormAction(initialAction)
       setFormQuantity(initialQuantity ?? lotSize)
@@ -300,17 +324,7 @@ export function PlaceOrderDialog({
       setTgTrigger(0)
       setTgLimit(0)
     }
-  }, [
-    open,
-    initialAction,
-    initialQuantity,
-    lotSize,
-    initialPriceType,
-    initialProduct,
-    initialPrice,
-    initialTriggerPrice,
-    exchange,
-  ])
+  }
 
   // Available cash for the cost check below. Fetched once per open rather
   // than on every keystroke -- it only needs to be fresh as of opening the
@@ -354,12 +368,11 @@ export function PlaceOrderDialog({
   const displayChange = mergedData.change
   const displayChangePercent = mergedData.change_percent
 
-  // Set price to LTP when switching to LIMIT and LTP is available
-  useEffect(() => {
-    if (formPriceType !== 'MARKET' && mergedData.ltp && formPrice === 0) {
-      setFormPrice(roundToTick(mergedData.ltp, tickSize))
-    }
-  }, [formPriceType, mergedData.ltp, formPrice, tickSize])
+  // Set price to LTP when switching to LIMIT and LTP is available. During
+  // render, so the box never shows 0 first; it settles at once because the
+  // price it writes is never 0.
+  const ltpPrice = mergedData.ltp ? roundToTick(mergedData.ltp, tickSize) : 0
+  if (formPriceType !== 'MARKET' && formPrice === 0 && ltpPrice !== 0) setFormPrice(ltpPrice)
 
   // GTT rejects MIS outright, so switching into bracket mode off a regular
   // MIS ticket needs a product the schema will accept.

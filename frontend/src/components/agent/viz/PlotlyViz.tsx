@@ -50,6 +50,7 @@ import {
   type CSSProperties,
   lazy,
   type ReactNode,
+  type RefObject,
   Suspense,
   useEffect,
   useId,
@@ -58,7 +59,8 @@ import {
   useState,
 } from 'react'
 import { Skeleton } from '@/components/ui/skeleton'
-import { CHART_FONT, getChartPalette, withAlpha } from '@/lib/chartTheme'
+import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
+import { CAPTURE_SCALE, useCardSnapshots } from '@/lib/agent/cardImage'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 
@@ -269,29 +271,26 @@ interface VizTheme {
 }
 
 function useVizTheme(): VizTheme {
-  const { mode, appMode } = useThemeStore()
-  const isAnalyzer = appMode === 'analyzer'
-  // Analyzer mode is the dark violet theme, so it reads as dark regardless of
-  // the light and dark setting. PayoffChart and CodeArtifact do the same.
-  const isDark = mode === 'dark' || isAnalyzer
+  const isAnalyzer = useThemeStore((state) => state.appMode === 'analyzer')
+  const isDark = useIsDarkTheme()
 
-  return useMemo(() => {
-    const p = getChartPalette(mode, appMode)
-    return {
-      text: p.text,
-      muted: p.textMuted,
-      grid: p.grid,
+  return useMemo(
+    () => ({
+      text: isDark ? '#e2e8f0' : '#1e293b',
+      muted: isDark ? '#94a3b8' : '#64748b',
+      grid: isDark ? 'rgba(148,163,184,0.18)' : 'rgba(15,23,42,0.08)',
       // The paper stays transparent so the plot sits on the card colour
       // whatever the active theme token resolves to. Only the plotting area
       // is tinted, which is what separates it from the surrounding text.
-      plotBg: withAlpha(p.textMuted, isDark ? 0.06 : 0.04),
-      hoverBg: p.tooltipBg,
-      hoverBorder: p.tooltipBorder,
-      shapeLine: withAlpha(p.text, isDark ? 0.55 : 0.45),
+      plotBg: isDark ? 'rgba(148,163,184,0.06)' : 'rgba(15,23,42,0.03)',
+      hoverBg: isDark ? (isAnalyzer ? '#2d2545' : '#0f172a') : '#ffffff',
+      hoverBorder: isDark ? (isAnalyzer ? '#7c3aed' : '#475569') : '#e2e8f0',
+      shapeLine: isDark ? 'rgba(226,232,240,0.55)' : 'rgba(15,23,42,0.45)',
       // Matches /volsurface, which is the page this surface came from.
       colorscale: isAnalyzer ? 'Plasma' : isDark ? 'Viridis' : 'YlOrRd',
-    }
-  }, [mode, appMode, isDark, isAnalyzer])
+    }),
+    [isDark, isAnalyzer]
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -395,7 +394,7 @@ function base2dLayout(theme: VizTheme, uirevision: string): PlotlyRecord {
     uirevision,
     paper_bgcolor: 'rgba(0,0,0,0)',
     plot_bgcolor: theme.plotBg,
-    font: { color: theme.text, family: CHART_FONT, size: 11 },
+    font: { color: theme.text, family: 'system-ui, sans-serif', size: 11 },
     hovermode: 'x unified',
     hoverlabel: {
       bgcolor: theme.hoverBg,
@@ -430,7 +429,7 @@ function base3dLayout(theme: VizTheme, uirevision: string): PlotlyRecord {
     uirevision,
     paper_bgcolor: 'rgba(0,0,0,0)',
     plot_bgcolor: 'rgba(0,0,0,0)',
-    font: { color: theme.text, family: CHART_FONT, size: 11 },
+    font: { color: theme.text, family: 'system-ui, sans-serif', size: 11 },
     hoverlabel: {
       bgcolor: theme.hoverBg,
       bordercolor: theme.hoverBorder,
@@ -523,6 +522,29 @@ function buildConfig(specConfig: PlotlyRecord): PlotlyRecord {
  * is not laid out yet, or an environment with no layout at all. That case
  * falls back to Plotly's own autosize rather than showing a skeleton forever.
  */
+/**
+ * Offer the card's save a picture of this chart from Plotly itself, which
+ * draws a 3D surface that a copy of its WebGL canvas would leave blank.
+ */
+function usePlotSnapshot(ref: RefObject<HTMLDivElement | null>) {
+  const snapshots = useCardSnapshots()
+  useEffect(() => {
+    const host = ref.current
+    if (!snapshots || !host) return
+    return snapshots.register(host, async () => {
+      const graph = host.querySelector<HTMLElement>('.js-plotly-plot')
+      if (!graph) return null
+      const { default: Plotly } = await import('@/lib/plotly-2d')
+      return Plotly.toImage(graph, {
+        format: 'png',
+        width: graph.clientWidth || null,
+        height: graph.clientHeight || null,
+        scale: CAPTURE_SCALE,
+      })
+    })
+  }, [ref, snapshots])
+}
+
 function useMeasuredWidth() {
   const ref = useRef<HTMLDivElement | null>(null)
   const [size, setSize] = useState({ width: 0, measured: false })
@@ -639,6 +661,7 @@ export function PlotlyViz({
   const headingId = useId()
   const theme = useVizTheme()
   const { ref, width, measured } = useMeasuredWidth()
+  usePlotSnapshot(ref)
 
   const parsed = useMemo(() => parseSpec(spec), [spec])
   const heading = title?.trim() ?? ''

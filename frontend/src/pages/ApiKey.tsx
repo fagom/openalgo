@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
+import { fetchCSRFToken } from '@/api/client'
 import { type DeviceRow, devicesApi, TRADING_SCOPE } from '@/api/devices'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
@@ -29,19 +30,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { quotedName } from '@/lib/deviceText'
-import { useAuthStore } from '@/stores/authStore'
+import { readJsonReply } from '@/lib/jsonReply'
 import { showToast } from '@/utils/toast'
 
-async function fetchCSRFToken(): Promise<string> {
-  const response = await fetch('/auth/csrf-token', {
-    credentials: 'include',
-  })
-  const data = await response.json()
-  return data.csrf_token
-}
-
 export default function ApiKey() {
-  const { user } = useAuthStore()
   const [apiKey, setApiKey] = useState<string | null>(null)
   const [hasApiKey, setHasApiKey] = useState(false)
   const [showApiKey, setShowApiKey] = useState(false)
@@ -58,7 +50,7 @@ export default function ApiKey() {
   const [orderMode, setOrderMode] = useState<'auto' | 'semi_auto'>('auto')
   const [isTogglingMode, setIsTogglingMode] = useState(false)
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time API key load on mount; fetchApiKeyData has no reactive inputs
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time API key load on mount; fetchApiKeyData has no reactive inputs // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount with no inputs, so no reply can be superseded, and a reply after unmount only sets state React ignores
   useEffect(() => {
     fetchApiKeyData()
   }, [])
@@ -145,14 +137,14 @@ export default function ApiKey() {
           'Content-Type': 'application/json',
           'X-CSRFToken': csrfToken,
         },
-        body: JSON.stringify({
-          user_id: user?.username,
-        }),
+        body: JSON.stringify({}),
       })
 
-      const data = await response.json()
+      // A refused request is marked status 'error', so it can never be taken
+      // for a new key even if its body carried one.
+      const data = await readJsonReply(response)
 
-      if (data.api_key) {
+      if (data.status !== 'error' && data.api_key) {
         setApiKey(data.api_key)
         setHasApiKey(true)
         setShowApiKey(true)
@@ -182,15 +174,12 @@ export default function ApiKey() {
           'Content-Type': 'application/json',
           'X-CSRFToken': csrfToken,
         },
-        body: JSON.stringify({
-          user_id: user?.username,
-          mode: newMode,
-        }),
+        body: JSON.stringify({ mode: newMode }),
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
-      if (data.mode) {
+      if (data.status !== 'error' && data.mode) {
         setOrderMode(data.mode)
         showToast.success(
           `Order mode updated to ${data.mode === 'semi_auto' ? 'Semi-Auto' : 'Auto'}`,

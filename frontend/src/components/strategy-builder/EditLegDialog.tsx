@@ -1,6 +1,5 @@
 import { Minus, Plus, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import type { ResolveLegContract } from '@/components/strategy-builder/ManualLegBuilder'
+import { useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -18,6 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import type { ResolveLegContract } from '@/components/strategy-builder/ManualLegBuilder'
 import { parseFinitePrice, type ResolvedLegMarket } from '@/lib/strategyContracts'
 import type { StrategyLeg } from '@/lib/strategyMath'
 import { strikeMoneyness } from '@/lib/strategyMath'
@@ -67,7 +67,11 @@ export function EditLegDialog({
   const [isPriceLoading, setIsPriceLoading] = useState(false)
   const resolveGenerationRef = useRef(0)
   const legRef = useRef(leg)
-  legRef.current = leg
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    legRef.current = leg
+  })
   const openLegSelectionKey = leg
     ? [leg.id, leg.segment, leg.expiry, leg.strike ?? '', leg.optionType ?? ''].join(':')
     : ''
@@ -76,27 +80,38 @@ export function EditLegDialog({
   // market metadata as proof that the contract is still listed. Resolve the
   // exact stored selection on every open/leg identity change and keep Modify
   // disabled until that validation completes.
+  //
+  // The form is filled while rendering, as React allows for state that follows
+  // a prop, so the dialog never opens for a frame on the previous leg's values.
+  // The same three inputs as the effect below decide when it happens.
+  const hydrateFor = open && leg ? openLegSelectionKey : ''
+  const [hydrated, setHydrated] = useState({ key: '', resolve: resolveContract })
+  if (hydrated.key !== hydrateFor || hydrated.resolve !== resolveContract) {
+    setHydrated({ key: hydrateFor, resolve: resolveContract })
+    if (hydrateFor === '' || !leg) {
+      setResolvedContract(null)
+      setIsPriceLoading(false)
+    } else {
+      setSide(leg.side)
+      setExpiry(leg.expiry)
+      setStrike(leg.strike)
+      setOptionType(leg.optionType ?? 'CE')
+      setLots(leg.lots)
+      setEntryPrice(leg.price.toString())
+      setExitPrice(leg.exitPrice !== undefined ? leg.exitPrice.toString() : '')
+      setEntryPriceError(null)
+      setExitPriceError(null)
+      setContractError(null)
+      setResolvedContract(null)
+      setIsPriceLoading(true)
+    }
+  }
+
   useEffect(() => {
     const currentLeg = legRef.current
     const generation = ++resolveGenerationRef.current
-    if (!open || !currentLeg || openLegSelectionKey === '') {
-      setResolvedContract(null)
-      setIsPriceLoading(false)
-      return
-    }
+    if (!open || !currentLeg || openLegSelectionKey === '') return
     const currentType = currentLeg.optionType ?? 'CE'
-    setSide(currentLeg.side)
-    setExpiry(currentLeg.expiry)
-    setStrike(currentLeg.strike)
-    setOptionType(currentType)
-    setLots(currentLeg.lots)
-    setEntryPrice(currentLeg.price.toString())
-    setExitPrice(currentLeg.exitPrice !== undefined ? currentLeg.exitPrice.toString() : '')
-    setEntryPriceError(null)
-    setExitPriceError(null)
-    setContractError(null)
-    setResolvedContract(null)
-    setIsPriceLoading(true)
     void resolveContract(
       currentLeg.expiry,
       currentLeg.segment,
@@ -279,8 +294,8 @@ export function EditLegDialog({
                       <span
                         className={cn(
                           'rounded px-1 py-px text-[9px] font-semibold uppercase tracking-wider',
-                          m.kind === 'ATM' && 'bg-warning/15 text-warning',
-                          m.kind === 'ITM' && 'bg-info/15 text-info',
+                          m.kind === 'ATM' && 'bg-amber-500/15 text-amber-700 dark:text-amber-400',
+                          m.kind === 'ITM' && 'bg-sky-500/15 text-sky-700 dark:text-sky-400',
                           m.kind === 'OTM' && 'bg-muted text-muted-foreground'
                         )}
                       >
@@ -320,9 +335,9 @@ export function EditLegDialog({
                 name="side"
                 checked={side === 'BUY'}
                 onChange={() => setSide('BUY')}
-                className="h-4 w-4 accent-buy"
+                className="h-4 w-4 accent-emerald-500"
               />
-              <span className={cn(side === 'BUY' && 'font-semibold text-buy')}>Buy</span>
+              <span className={cn(side === 'BUY' && 'font-semibold text-emerald-600')}>Buy</span>
             </label>
             <label className="flex cursor-pointer items-center gap-2 text-sm">
               <input
@@ -330,9 +345,9 @@ export function EditLegDialog({
                 name="side"
                 checked={side === 'SELL'}
                 onChange={() => setSide('SELL')}
-                className="h-4 w-4 accent-sell"
+                className="h-4 w-4 accent-rose-500"
               />
-              <span className={cn(side === 'SELL' && 'font-semibold text-sell')}>Sell</span>
+              <span className={cn(side === 'SELL' && 'font-semibold text-rose-600')}>Sell</span>
             </label>
           </div>
 
@@ -411,7 +426,7 @@ export function EditLegDialog({
               placeholder="0"
               className={cn(
                 'h-10 text-base font-semibold',
-                isClosed && 'border-destructive/60 text-destructive'
+                isClosed && 'border-rose-400 text-rose-600 dark:text-rose-400'
               )}
             />
             {exitPriceError ? (
@@ -453,7 +468,7 @@ export function EditLegDialog({
             <Button
               variant="ghost"
               size="icon"
-              className="h-9 w-9 text-destructive hover:bg-destructive/10 hover:text-destructive"
+              className="h-9 w-9 text-rose-500 hover:bg-rose-500/10 hover:text-rose-600"
               onClick={() => {
                 onDelete(leg.id)
                 onOpenChange(false)

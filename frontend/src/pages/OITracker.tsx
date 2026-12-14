@@ -22,9 +22,16 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
-import { CHART_FONT, getChartPalette, withAlpha } from '@/lib/chartTheme'
+import { openInterestInLots } from '@/lib/openInterestLots'
 import Plot from '@/lib/Plot2D'
 import { serverSentence } from '@/lib/serverSentence'
+import {
+  compactIndian,
+  formatIndian,
+  formatRatio,
+  formatStrike,
+  PLOTLY_INDIAN_LOCALE,
+} from '@/lib/trading/format'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -39,13 +46,6 @@ function convertExpiryForAPI(expiry: string): string {
   return expiry.replace(/-/g, '').toUpperCase()
 }
 
-function formatNumber(num: number): string {
-  if (num >= 10000000) return `${(num / 10000000).toFixed(1)}Cr`
-  if (num >= 100000) return `${(num / 100000).toFixed(1)}L`
-  if (num >= 1000) return `${(num / 1000).toFixed(1)}K`
-  return num.toString()
-}
-
 export default function OITracker() {
   const { mode, appMode } = useThemeStore()
   const {
@@ -53,6 +53,8 @@ export default function OITracker() {
     defaultToolsFnoExchange: defaultFnoExchange,
     defaultUnderlyings,
   } = useSupportedExchanges()
+  const isAnalyzer = appMode === 'analyzer'
+  const isDark = mode === 'dark' || isAnalyzer
 
   const [selectedExchange, setSelectedExchange] = useState(defaultFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(
@@ -76,8 +78,9 @@ export default function OITracker() {
   }, [defaultFnoExchange, fnoExchanges])
 
   // Fetch underlyings when exchange changes
+  const exchangeDefaults = defaultUnderlyings[selectedExchange]
   useEffect(() => {
-    const defaults = defaultUnderlyings[selectedExchange] || []
+    const defaults = exchangeDefaults || []
     setUnderlyings(defaults)
     setSelectedUnderlying(defaults[0] || '')
     setExpiries([])
@@ -103,7 +106,7 @@ export default function OITracker() {
     return () => {
       cancelled = true
     }
-  }, [selectedExchange, defaultUnderlyings[selectedExchange]])
+  }, [selectedExchange, exchangeDefaults])
 
   // Fetch expiries when underlying changes
   useEffect(() => {
@@ -169,38 +172,46 @@ export default function OITracker() {
     if (selectedExpiry) {
       fetchOIData()
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- fires on a new expiry only: fetchOIData changes with the exchange and underlying first, and firing then would request a stale expiry for the new pair
   }, [selectedExpiry])
 
   // Theme colors for Plotly
-  const themeColors = useMemo(() => {
-    const p = getChartPalette(mode, appMode)
-    return {
+  const themeColors = useMemo(
+    () => ({
       bg: 'rgba(0,0,0,0)',
       paper: 'rgba(0,0,0,0)',
-      text: p.text,
-      grid: p.grid,
-      ceBar: p.up,
-      peBar: p.down,
-      atmLine: withAlpha(p.text, 0.55),
-      hoverBg: p.tooltipBg,
-      hoverFont: p.tooltipText,
-      hoverBorder: p.tooltipBorder,
-    }
-  }, [mode, appMode])
+      text: isDark ? '#e0e0e0' : '#333333',
+      grid: isDark
+        ? isAnalyzer
+          ? 'rgba(180,160,255,0.1)'
+          : 'rgba(255,255,255,0.1)'
+        : 'rgba(0,0,0,0.08)',
+      ceBar: '#22c55e',
+      peBar: '#ef4444',
+      atmLine: isDark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.5)',
+      hoverBg: isDark ? (isAnalyzer ? '#2d2545' : '#1e293b') : '#ffffff',
+      hoverFont: isDark ? '#e0e0e0' : '#333333',
+      hoverBorder: isDark ? (isAnalyzer ? '#7c3aed' : '#475569') : '#e2e8f0',
+    }),
+    [isDark, isAnalyzer]
+  )
 
   // Build Plotly data
   const plotData = useMemo(() => {
     if (!oiData?.chain) return { data: [], layout: {} }
 
-    const lotSize = oiData.lot_size || 1
     const atmStrike = oiData.atm_strike
     const chain = oiData.chain
 
     // Use integer indices for x-axis to force even spacing
     const xIndices = chain.map((_, i) => i)
-    const tickLabels = chain.map((item) => item.strike.toString())
-    const ceOILots = chain.map((item) => Math.round(item.ce_oi / lotSize))
-    const peOILots = chain.map((item) => Math.round(item.pe_oi / lotSize))
+    const tickLabels = chain.map((item) => formatStrike(item.strike))
+    const ceOILots = chain.map((item) =>
+      openInterestInLots(item.ce_oi, oiData.lot_size, oiData.oi_unit)
+    )
+    const peOILots = chain.map((item) =>
+      openInterestInLots(item.pe_oi, oiData.lot_size, oiData.oi_unit)
+    )
 
     // Show every Nth tick to avoid label overlap
     const tickStep = Math.max(1, Math.floor(chain.length / 15))
@@ -242,7 +253,7 @@ export default function OITracker() {
               x: atmIndex,
               y: 1,
               yref: 'paper' as const,
-              text: `${selectedUnderlying} ATM Strike ${atmStrike}`,
+              text: `${selectedUnderlying} ATM Strike ${formatStrike(atmStrike)}`,
               showarrow: false,
               font: { color: themeColors.text, size: 12 },
               yanchor: 'bottom' as const,
@@ -272,7 +283,7 @@ export default function OITracker() {
       },
       paper_bgcolor: themeColors.paper,
       plot_bgcolor: themeColors.bg,
-      font: { color: themeColors.text, family: CHART_FONT },
+      font: { color: themeColors.text, family: 'system-ui, sans-serif' },
       barmode: 'group' as const,
       bargap: 0.15,
       hovermode: 'x unified' as const,
@@ -302,6 +313,7 @@ export default function OITracker() {
       yaxis: {
         title: { text: 'Open Interest', font: { color: themeColors.text, size: 12 } },
         tickfont: { color: themeColors.text, size: 10 },
+        tickformat: ',',
         gridcolor: themeColors.grid,
       },
       annotations,
@@ -313,6 +325,7 @@ export default function OITracker() {
 
   const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
     () => ({
+      ...PLOTLY_INDIAN_LOCALE,
       displayModeBar: true,
       displaylogo: false,
       modeBarButtonsToRemove: [
@@ -416,30 +429,30 @@ export default function OITracker() {
       {oiData && oiData.status === 'success' && (
         <div className="flex flex-wrap gap-2">
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            Spot: {oiData.spot_price?.toFixed(1)}
+            Spot: {formatIndian(oiData.spot_price, 2)}
           </Badge>
           {oiData.futures_price && (
             <Badge variant="secondary" className="text-sm px-3 py-1">
-              Futures: {oiData.futures_price.toFixed(1)}
+              Futures: {formatIndian(oiData.futures_price, 2)}
             </Badge>
           )}
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            Lot Size: {oiData.lot_size}
+            Lot Size: {formatIndian(oiData.lot_size, 0)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            PCR (OI): {oiData.pcr_oi?.toFixed(2)}
+            PCR (OI): {formatRatio(oiData.pcr_oi)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            PCR (Vol): {oiData.pcr_volume?.toFixed(2)}
+            PCR (Vol): {formatRatio(oiData.pcr_volume)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            ATM: {oiData.atm_strike}
+            ATM: {formatStrike(oiData.atm_strike)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            Total CE OI: {formatNumber(oiData.total_ce_oi || 0)}
+            Total CE OI: {compactIndian(oiData.total_ce_oi || 0)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            Total PE OI: {formatNumber(oiData.total_pe_oi || 0)}
+            Total PE OI: {compactIndian(oiData.total_pe_oi || 0)}
           </Badge>
         </div>
       )}

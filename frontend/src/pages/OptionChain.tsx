@@ -46,7 +46,9 @@ import {
   maxOiStrikes,
   spotMarkerIndex,
 } from '@/lib/optionChainView'
+import { putCallRatio } from '@/lib/putCallRatio'
 import { serverSentence } from '@/lib/serverSentence'
+import { formatRatio } from '@/lib/trading/format'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import type { BarDataSource, BarStyle, ColumnKey, OptionStrike } from '@/types/option-chain'
@@ -91,9 +93,9 @@ function formatPrice(num: number | undefined | null): string {
 /**
  * Format a Greek, rendering a dash when it is not computable for that leg.
  *
- * A missing Greek is genuinely absent (no quote, expired chain, or an
- * unconvergeable price) and must not be shown as 0.00, which a trader would
- * read as a real value.
+ * A missing Greek is genuinely absent (no quote, an unconvergeable price, an
+ * expired chain, or the implied volatility of a chain past its expiry cut-off)
+ * and must not be shown as 0.00, which a trader would read as a real value.
  */
 function formatGreek(num: number | undefined | null, decimals: number): string {
   if (num === undefined || num === null || !Number.isFinite(num)) return '-'
@@ -116,7 +118,7 @@ function convertExpiryForAPI(expiry: string): string {
   return expiry.replace(/-/g, '').toUpperCase()
 }
 
-function calculatePCR(chain: OptionStrike[]): number {
+function calculatePCR(chain: OptionStrike[]): number | null {
   let totalCeOi = 0
   let totalPeOi = 0
 
@@ -125,8 +127,7 @@ function calculatePCR(chain: OptionStrike[]): number {
     if (strike.pe?.oi) totalPeOi += strike.pe?.oi ?? 0
   })
 
-  if (totalCeOi === 0) return 0
-  return totalPeOi / totalCeOi
+  return putCallRatio(totalPeOi, totalCeOi)
 }
 
 function calculateTotals(chain: OptionStrike[]): {
@@ -734,9 +735,11 @@ export default function OptionChain() {
     { enabled: !!selectedExpiry, oiRefreshInterval: 30000, pauseWhenHidden: true }
   )
 
-  // Fetch underlyings when exchange changes
+  // Fetch underlyings when exchange changes. Keyed on this exchange's own
+  // default list, so a list that arrives later refills the picker.
+  const exchangeDefaults = defaultUnderlyings[selectedExchange]
   useEffect(() => {
-    const defaults = defaultUnderlyings[selectedExchange] || []
+    const defaults = exchangeDefaults || []
     setUnderlyings(defaults)
     setSelectedUnderlying(defaults[0] || '')
     setExpiries([])
@@ -761,7 +764,7 @@ export default function OptionChain() {
     return () => {
       cancelled = true
     }
-  }, [selectedExchange, defaultUnderlyings[selectedExchange], setSelectedUnderlying])
+  }, [selectedExchange, exchangeDefaults, setSelectedUnderlying])
 
   // Fetch expiries when underlying changes
   useEffect(() => {
@@ -866,7 +869,7 @@ export default function OptionChain() {
     if (!open) setOrderDialog(null)
   }, [])
 
-  const pcr = useMemo(() => (data?.chain ? calculatePCR(data.chain) : 0), [data?.chain])
+  const pcr = useMemo(() => (data?.chain ? calculatePCR(data.chain) : null), [data?.chain])
   const totals = useMemo(
     () =>
       data?.chain ? calculateTotals(data.chain) : { ceVolume: 0, peVolume: 0, ceOi: 0, peOi: 0 },
@@ -1089,7 +1092,7 @@ export default function OptionChain() {
             <Card className="gap-1 py-4">
               <CardContent className="px-4">
                 <div className="text-sm text-muted-foreground">Put/call ratio (OI)</div>
-                <div className="font-heading text-2xl font-bold tabular-nums">{pcr.toFixed(2)}</div>
+                <div className="font-heading text-2xl font-bold tabular-nums">{formatRatio(pcr)}</div>
                 <div className="mt-1 flex h-1.5 overflow-hidden rounded-full bg-muted">
                   <div
                     className="h-full bg-profit/70 transition-all duration-500"
