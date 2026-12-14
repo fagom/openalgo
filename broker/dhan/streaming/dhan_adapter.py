@@ -26,20 +26,31 @@ from websocket_proxy.mapping import SymbolMapper
 from .dhan_mapping import DhanCapabilityRegistry, DhanExchangeMapper
 from .dhan_websocket import DhanWebSocket
 
-# Dhan's feed stamps last-trade-time as IST wall-clock encoded as a UTC epoch,
-# so it runs 5h30m ahead of true time. Consumers (the /trading candle builder
-# among them) bucket ticks by this value, and an uncorrected ltt opens a new
-# candle 5.5 hours in the future on the first tick.
+# Dhan's feed has stamped last-trade-time two ways: IST wall-clock encoded as a
+# UTC epoch (5h30m ahead of true time, measured September 2026) and a true UTC
+# epoch (measured 14 December 2026). Consumers (the /trading candle builder
+# among them) bucket ticks by this value, so it must be a true epoch: a shifted
+# value opens a candle 5.5 hours in the future, and correcting a value that was
+# already true puts every live tick 5.5 hours in the past, before the session,
+# so the forming candle never moves until the next history refresh.
 IST_OFFSET_SECONDS = 19800
+# A true trade time is never hours ahead of the clock; a shifted one is 5h30m
+# ahead. Anything past this margin is taken as shifted.
+_SHIFTED_LTT_MARGIN_SECONDS = 2 * 3600
 
 
-def _ltt_to_epoch(ltt: Any) -> int:
-    """Convert Dhan's IST-shifted last-trade-time to a true UTC epoch in seconds."""
+def _ltt_to_epoch(ltt: Any, now: float | None = None) -> int:
+    """Return Dhan's last-trade-time as a true UTC epoch in seconds, or 0."""
     try:
         value = int(ltt or 0)
     except (TypeError, ValueError):
         return 0
-    return value - IST_OFFSET_SECONDS if value > IST_OFFSET_SECONDS else 0
+    if value <= IST_OFFSET_SECONDS:
+        return 0
+    current = time.time() if now is None else now
+    if value - current > _SHIFTED_LTT_MARGIN_SECONDS:
+        return value - IST_OFFSET_SECONDS
+    return value
 
 
 class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
